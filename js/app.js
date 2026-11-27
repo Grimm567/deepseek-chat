@@ -877,6 +877,16 @@ function messageNode(msg, index, session, variantInfo) {
     wrap.appendChild(sources);
   }
 
+  // 本轮请求计时：首字延迟 / 生成耗时 / 吞吐量（旧消息没有这个字段就不显示）
+  if (!msg.pending && msg.timing) {
+    const t = msg.timing;
+    const bits = [];
+    if (t.ttftMs != null) bits.push(`首字 ${(t.ttftMs / 1000).toFixed(1)}s`);
+    if (t.genMs != null) bits.push(`生成 ${(t.genMs / 1000).toFixed(1)}s`);
+    if (t.tps) bits.push(`${t.tps} tok/s`);
+    if (bits.length) wrap.appendChild(el('div', 'msg-timing', bits.join(' · ')));
+  }
+
   const actions = el('div', 'msg-actions');
   const copyBtn = el('button', 'act', '复制');
   copyBtn.addEventListener('click', () => copyText(content));
@@ -1903,7 +1913,8 @@ async function runCompletion(session, assistantMsg) {
   };
 
   try {
-    await streamMessage({
+    let outputTokens = 0;
+    const reqTiming = await streamMessage({
       apiKey: state.settings.apiKey,
       baseUrl: state.settings.baseUrl,
       model: state.settings.model,
@@ -1914,6 +1925,9 @@ async function runCompletion(session, assistantMsg) {
       temperature: state.settings.temperature,
       wantTitle: !session.title || session.title.length === 0,
       signal: controller.signal,
+      onUsage: (usage) => {
+        if (usage && usage.output_tokens != null) outputTokens = usage.output_tokens;
+      },
 
       onBlockStart: (index, block) => {
         if (block.type === 'thinking') {
@@ -1972,6 +1986,16 @@ async function runCompletion(session, assistantMsg) {
         }
       },
     });
+    // 记录本轮请求计时：首字延迟 / 生成耗时 / 吞吐，用来判断慢在哪
+    if (reqTiming) {
+      const genMs = reqTiming.ttftMs != null ? Math.max(0, reqTiming.totalMs - reqTiming.ttftMs) : null;
+      assistantMsg.timing = {
+        ttftMs: reqTiming.ttftMs,
+        genMs,
+        outputTokens: outputTokens || null,
+        tps: genMs && outputTokens ? Math.round((outputTokens * 1000) / genMs) : null,
+      };
+    }
     assistantMsg.pending = false;
     assistantMsg.status = 'done';
     if (assistantMsg.reasoning) {
@@ -2099,7 +2123,8 @@ async function continueReply(session, index) {
   };
 
   try {
-    await streamMessage({
+    let outputTokens = 0;
+    const reqTiming = await streamMessage({
       apiKey: state.settings.apiKey,
       baseUrl: state.settings.baseUrl,
       model: state.settings.model,
@@ -2110,6 +2135,9 @@ async function continueReply(session, index) {
       temperature: state.settings.temperature,
       wantTitle: false,
       signal: controller.signal,
+      onUsage: (usage) => {
+        if (usage && usage.output_tokens != null) outputTokens = usage.output_tokens;
+      },
       onBlockStart: (i, block) => {
         if (block.type === 'text') newBlocks[i] = { type: 'text', text: '' };
         else if (block.type === 'thinking') newBlocks[i] = { type: 'thinking', text: '' };
@@ -2128,6 +2156,15 @@ async function continueReply(session, index) {
         msg.stopReason = reason;
       },
     });
+    if (reqTiming) {
+      const genMs = reqTiming.ttftMs != null ? Math.max(0, reqTiming.totalMs - reqTiming.ttftMs) : null;
+      msg.timing = {
+        ttftMs: reqTiming.ttftMs,
+        genMs,
+        outputTokens: outputTokens || null,
+        tps: genMs && outputTokens ? Math.round((outputTokens * 1000) / genMs) : null,
+      };
+    }
     msg.status = 'done';
     if (msg.stopReason !== 'max_tokens') msg.stopReason = null;
   } catch (err) {

@@ -1012,6 +1012,18 @@ html[data-device="desktop"] .msg-actions { display: none; }
   cursor: pointer;
 }
 
+/* 每条回答的请求计时（首字 / 生成 / 吞吐），小字灰色 */
+.msg-timing {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-3);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.msg-timing + .msg-actions { margin-top: 2px; }
+
 .send-btn {
   width: 32px;
   height: 32px;

@@ -118,6 +118,14 @@ export async function streamMessage(opts) {
     ];
   }
 
+  // 请求计时：首 token 延迟 / 总耗时，用来区分「服务端排队」与「模型慢」
+  const requestAt = performance.now();
+  let firstTokenAt = 0;
+  const timing = () => ({
+    ttftMs: firstTokenAt ? Math.round(firstTokenAt - requestAt) : null,
+    totalMs: Math.round(performance.now() - requestAt),
+  });
+
   let response;
   try {
     response = await fetch(url, {
@@ -207,6 +215,7 @@ export async function streamMessage(opts) {
           continue;
         }
         if (kind === 'content_block_delta') {
+          if (!firstTokenAt) firstTokenAt = performance.now();
           if (onBlockDelta) onBlockDelta(evt.index, evt.delta || {});
           continue;
         }
@@ -220,12 +229,13 @@ export async function streamMessage(opts) {
           if (evt.delta && evt.delta.title && onTitle) onTitle(evt.delta.title);
           continue;
         }
-        if (kind === 'message_stop') return;
+        if (kind === 'message_stop') return timing();
       }
     }
   } finally {
     try { reader.releaseLock(); } catch { /* 忽略 */ }
   }
+  return timing();
 }
 
 /** 用 GET /models 校验 Key，不产生费用 */
