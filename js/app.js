@@ -1931,15 +1931,28 @@ async function runCompletion(session, assistantMsg) {
 
       onBlockStart: (index, block) => {
         if (block.type === 'thinking') {
-          blocks[index] = { type: 'thinking', text: '' };
+          blocks[index] = { type: 'thinking', text: '', signature: '' };
         } else if (block.type === 'text') {
           blocks[index] = { type: 'text', text: '', citations: [] };
         } else if (block.type === 'server_tool_use') {
-          blocks[index] = { type: 'tool', action: (block.input && block.input.action) || '' };
+          // 保留 id / name / input / caller / kind：多轮请求要把这些块原样回传，
+          // 否则服务端无法恢复工具上下文（表现为中途搜索失败或返回 400）
+          blocks[index] = {
+            type: 'tool',
+            action: (block.input && block.input.action) || '',
+            id: block.id || '',
+            name: block.name || '',
+            input: block.input || {},
+            caller: block.caller || null,
+            kind: block.kind || '',
+          };
         } else if (block.type === 'web_search_tool_result') {
           const list = Array.isArray(block.content) ? block.content : [];
           blocks[index] = {
             type: 'search',
+            tool_use_id: block.tool_use_id || '',
+            kind: block.kind || '',
+            content: list,
             sources: list
               .filter((item) => item && item.type === 'web_search_result')
               .map((item) => ({ url: item.url, title: item.title })),
@@ -1948,6 +1961,9 @@ async function runCompletion(session, assistantMsg) {
           const contentBlock = block.content || {};
           blocks[index] = {
             type: 'open',
+            tool_use_id: block.tool_use_id || '',
+            kind: block.kind || '',
+            content: block.content || null,
             url: contentBlock.url || '',
             title: (contentBlock.content && contentBlock.content.title) || '',
           };
@@ -1964,6 +1980,9 @@ async function runCompletion(session, assistantMsg) {
           target.text += delta.thinking || '';
         } else if (delta.type === 'text_delta') {
           target.text += delta.text || '';
+        } else if (delta.type === 'signature_delta') {
+          // thinking 块的签名，回传时一并带上，否则服务端可能无法恢复思考上下文
+          if (target.type === 'thinking') target.signature = (target.signature || '') + (delta.signature || '');
         } else if (delta.type === 'citations_delta' && delta.citation) {
           if (target.type === 'text') {
             target.citations.push({ url: delta.citation.url, title: delta.citation.title || '' });
@@ -2140,7 +2159,7 @@ async function continueReply(session, index) {
       },
       onBlockStart: (i, block) => {
         if (block.type === 'text') newBlocks[i] = { type: 'text', text: '' };
-        else if (block.type === 'thinking') newBlocks[i] = { type: 'thinking', text: '' };
+        else if (block.type === 'thinking') newBlocks[i] = { type: 'thinking', text: '', signature: '' };
         refresh();
         schedule();
       },
@@ -2149,6 +2168,9 @@ async function continueReply(session, index) {
         if (!target) return;
         if (delta.type === 'text_delta') target.text += delta.text || '';
         else if (delta.type === 'thinking_delta') target.text += delta.thinking || '';
+        else if (delta.type === 'signature_delta' && target.type === 'thinking') {
+          target.signature = (target.signature || '') + (delta.signature || '');
+        }
         refresh();
         schedule();
       },

@@ -45,7 +45,7 @@ function formatStamp(ms) {
 }
 
 /** 本地消息 -> Messages API 的 messages */
-function buildMessages(history) {
+export function buildMessages(history) {
   const out = [];
   for (const msg of history) {
     if (msg.role === 'user') {
@@ -77,8 +77,61 @@ function buildMessages(history) {
         out.push({ role: 'user', content: text });
       }
     } else if (msg.role === 'assistant') {
-      if (!msg.content) continue;
-      out.push({ role: 'assistant', content: msg.content });
+      const blocks = Array.isArray(msg.blocks) ? msg.blocks.filter(Boolean) : [];
+      // 只有真正调用过服务端工具的回答才需要整组回传（思考 + 工具调用 + 结果）。
+      // 普通回答保持纯文本，避免把大段思考内容每轮都重复发送。
+      const hasToolBlocks = blocks.some((b) => b.type === 'tool' || b.type === 'search' || b.type === 'open');
+      if (!hasToolBlocks) {
+        if (msg.content) out.push({ role: 'assistant', content: msg.content });
+        continue;
+      }
+
+      const content = [];
+      for (const b of blocks) {
+        if (b.type === 'thinking') {
+          if (!b.text) continue;
+          const part = { type: 'thinking', thinking: b.text };
+          if (b.signature) part.signature = b.signature;
+          content.push(part);
+        } else if (b.type === 'text') {
+          if (!b.text) continue;
+          content.push({ type: 'text', text: b.text });
+        } else if (b.type === 'tool') {
+          if (!b.id) continue; // 旧数据没有 id，无法回传
+          content.push(Object.assign(
+            {
+              type: 'server_tool_use',
+              id: b.id,
+              name: b.name || '',
+              input: b.input || {},
+              caller: b.caller || { type: 'direct' },
+            },
+            b.kind ? { kind: b.kind } : {}
+          ));
+        } else if (b.type === 'search') {
+          if (!b.tool_use_id) continue;
+          content.push(Object.assign(
+            {
+              type: 'web_search_tool_result',
+              tool_use_id: b.tool_use_id,
+              content: b.content || [],
+            },
+            b.kind ? { kind: b.kind } : {}
+          ));
+        } else if (b.type === 'open') {
+          if (!b.tool_use_id) continue;
+          content.push(Object.assign(
+            {
+              type: 'web_fetch_tool_result',
+              tool_use_id: b.tool_use_id,
+              content: b.content || null,
+            },
+            b.kind ? { kind: b.kind } : {}
+          ));
+        }
+      }
+      if (content.length) out.push({ role: 'assistant', content });
+      else if (msg.content) out.push({ role: 'assistant', content: msg.content });
     }
   }
   return out;
