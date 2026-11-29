@@ -29,6 +29,13 @@ export function setBoldLimit(n) {
   boldLimit = Number.isFinite(v) && v >= 1 ? Math.min(999, Math.round(v)) : 10;
 }
 
+// 自定义语法总开关：关掉后 {档位|颜色:文字} 和 4 星以上档位都不再渲染
+let customSyntax = true;
+
+export function setCustomSyntax(on) {
+  customSyntax = on !== false;
+}
+
 // 自定义颜色语法允许的英文色名（只认白名单，避免把任意文本当颜色注入）
 const NAMED_COLORS = new Set([
   'red', 'orange', 'amber', 'yellow', 'lime', 'green', 'teal', 'cyan', 'blue',
@@ -279,11 +286,16 @@ function inline(text, stash) {
   );
 
   // 星号按标准 Markdown 解析 1~3 个：*斜体*、**加粗**、***粗斜体***。
-  // 4 个及以上仍是自定义档位（兼容旧写法），新写法优先用 {档位:文字}。
-  s = s.replace(/(\*{4,})([^*\n]+?)\1/g, (m, stars, text) => {
-    const n = Math.min(stars.length, boldLimit);
-    return tierHtml(n, text);
-  });
+  // 4 个及以上是自定义档位（受「自定义语法」开关控制），新写法优先用 {档位:文字}。
+  if (customSyntax) {
+    s = s.replace(/(\*{4,})([^*\n]+?)\1/g, (m, stars, text) => {
+      const n = Math.min(stars.length, boldLimit);
+      return tierHtml(n, text);
+    });
+  } else {
+    // 关闭自定义语法：4 个以上星号降级为普通加粗，避免把一串星号原样露出来
+    s = s.replace(/(\*{4,})([^*\n]+?)\1/g, '**$2**');
+  }
   s = s.replace(/\*{3}([^*\n]+?)\*{3}/g, '<strong><em>$1</em></strong>');
   s = s.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
@@ -291,26 +303,47 @@ function inline(text, stash) {
   s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
   s = s.replace(/(^|[^_\w])_([^_\n]+)_(?!_)/g, '$1<em>$2</em>');
 
-  // 统一的自定义标记：{档位:文字}、{颜色:文字}、{档位|颜色:文字}
-  // 档位是数字（2 起），颜色是色号或英文名，两者可组合，例如 {4|#e53935:大号红字}
-  s = s.replace(/\{([#a-zA-Z0-9|]{1,40}):([^{}\n]{1,300})\}/g, (m, spec, text) => {
-    const parts = spec.split('|').filter(Boolean);
-    let tier = 0;
-    let color = '';
-    for (const part of parts) {
-      if (/^\d{1,4}$/.test(part)) {
-        const n = Math.min(Number(part), boldLimit);
-        if (n >= 2) tier = Math.max(tier, n);
-      } else {
-        const c = normalizeColor(part);
-        if (c) color = c;
+  // 统一的自定义标记：{属性:文字}，多个属性用 | 连接。
+  // 支持：数字档位、前景色、bg=背景色、border=文字描边色、box=边框盒子色。
+  // 例如 {4|red:大字红字}、{bg=yellow:黄底}、{box=blue:蓝框}、{border=#e53935:红描边}
+  // 关闭「自定义语法」时整段跳过，标记按原样显示
+  if (customSyntax) {
+    s = s.replace(/\{([#a-zA-Z0-9|=_.\-]{1,80}):([^{}\n]{1,300})\}/g, (m, spec, text) => {
+      const parts = spec.split('|').filter(Boolean);
+      let tier = 0;
+      let color = '';
+      let bg = '';
+      let border = '';
+      let box = '';
+      for (const part of parts) {
+        const eq = part.indexOf('=');
+        if (eq > 0) {
+          const key = part.slice(0, eq).toLowerCase();
+          const value = normalizeColor(part.slice(eq + 1));
+          if (!value) continue;
+          if (key === 'bg') bg = value;
+          else if (key === 'border') border = value;
+          else if (key === 'box') box = value;
+        } else if (/^\d{1,4}$/.test(part)) {
+          const n = Math.min(Number(part), boldLimit);
+          if (n >= 2) tier = Math.max(tier, n);
+        } else {
+          const c = normalizeColor(part);
+          if (c && !color) color = c;
+        }
       }
-    }
-    if (!tier && !color) return m;
-    let html = tier ? tierHtml(tier, text) : text;
-    if (color) html = `<span class="md-color" style="color:${color}">${html}</span>`;
-    return html;
-  });
+      if (!tier && !color && !bg && !border && !box) return m;
+      // 从内到外：先套颜色/背景/描边/盒子，最后套档位。
+      // 档位放最外层，内部元素的字号和 em 内边距都跟着档位缩放，背景才会撑满大字。
+      let html = text;
+      if (color) html = `<span class="md-tag" style="color:${color}">${html}</span>`;
+      if (bg) html = `<span class="md-tag md-tag-bg" style="background:${bg}">${html}</span>`;
+      if (border) html = `<span class="md-tag md-tag-border" style="-webkit-text-stroke-color:${border}">${html}</span>`;
+      if (box) html = `<span class="md-tag md-tag-box" style="border-color:${box}">${html}</span>`;
+      if (tier) html = tierHtml(tier, html);
+      return html;
+    });
+  }
 
   // 裸链接 / 邮箱自动识别
   s = s.replace(/(^|[\s(（])((?:https?:\/\/)[^\s<>()"'，。；、！？（）]+)/g,

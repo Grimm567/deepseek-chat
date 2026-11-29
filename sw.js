@@ -1,5 +1,5 @@
 // 离线缓存：静态外壳 network-first，断网时回退缓存；API 请求完全不碰
-const VERSION = 'ds-chat-v2';
+const VERSION = 'ds-chat-v3';
 const SHELL = [
   './',
   './index.html',
@@ -41,7 +41,10 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;   // API 与第三方不缓存
 
   event.respondWith(
-    fetch(request)
+    // cache: 'no-cache'：每次跟服务器验证，文件没变回 304 用缓存（快），
+    // 文件变了立刻拿到新版本。不加的话 GitHub Pages 的 max-age=600 会让
+    // 浏览器直接吐回 10 分钟前的旧 JS，改完代码怎么刷新都是旧行为。
+    fetch(request, { cache: 'no-cache' })
       .then((response) => {
         if (response && response.status === 200) {
           const copy = response.clone();

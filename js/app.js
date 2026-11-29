@@ -1,4 +1,4 @@
-import { renderMarkdown, renderBlocks, setBoldLimit } from './markdown.js';
+import { renderMarkdown, renderBlocks, setBoldLimit, setCustomSyntax } from './markdown.js';
 import { streamMessage, verifyKey, ApiError, DEFAULT_BASE_URL, DEFAULT_MODEL } from './api.js';
 import * as db from './db.js';
 import { exportArchive, importArchive } from './backup.js';
@@ -21,6 +21,8 @@ const DEFAULTS = {
   autoScrollEnd: true,
   // 强调档位上限：星号最多叠到几档（渲染时超过上限按上限显示，提示词也会跟着变）
   boldLimit: 10,
+  // 自定义语法总开关：关掉后 {档位|颜色:文字} 与 4 星以上档位都不渲染，提示词也不带这段
+  customSyntax: true,
   msgScale: 1,
 };
 
@@ -151,22 +153,31 @@ function composeSystemPrompt() {
 
   // 自动插入的输出约定：只出现在发给模型的系统提示里，不会写进设置里的「系统提示词」输入框，
   // 并且排在用户自定义提示词之前。
-  // 强调档位上限来自设置面板，提示词随设置变化
+  // 强调档位上限来自设置面板，提示词随设置变化；「自定义语法」关掉时整段省略
   const boldCap = Math.max(1, Math.round(Number(state.settings.boldLimit) || 10));
-  parts.push(
-    '回答使用 Markdown。界面支持以下语法，请按需使用：\n'
-    + '- 代码、配置、数据、日志、纯文本等需要单独呈现的内容，用带语言标签的代码块输出'
-    + '（例如 ```python、```json、```txt、```bash），界面会按语言显示并带一键复制；\n'
-    + `- 强调用 {档位:文字}，档位填数字：2 普通加粗、3 小标题、4 大标题，5 以上越来越大越粗（当前最大 ${boldCap}）；例：{3:小标题}；\n`
-    + '- 改字色写 {颜色:文字}，颜色用色号或英文名（如 {#e53935:重点}、{red:警告}）；档位与颜色可组合写 {档位|颜色:文字}，例如 {4|red:大号红字}；\n'
-    + '- 星号按标准 Markdown：*斜体*、**加粗**、***粗斜体***；4 个以上星号按自定义档位显示（兼容旧写法，但新内容别用）；\n'
-    + '- 数学公式用 $...$（行内）或 $$...$$（块级，独立成段）；\n'
-    + '- 化学式用 $\\ce{...}$，例如 $\\ce{2H2 + O2 -> 2H2O}$；\n'
-    + '- 脚注用 [^1] 引用，并在文末用 [^1]: 内容 定义；\n'
-    + '- 不要输出 HTML 标签（<details>、<div>、<span>、<br> 等），界面只渲染 Markdown；\n'
-    + '- 需要联网就直接调用搜索工具；不要在正文里写 <tool_result>、<tool_call> 这类工具调用标签，更不能编造工具返回结果；\n'
-    + '- 裸链接和邮箱会自动识别，不必额外加格式。'
+  const customSyntaxOn = state.settings.customSyntax !== false;
+  const syntaxLines = [
+    '回答使用 Markdown。界面支持以下语法，请按需使用：',
+    '- 代码、配置、数据、日志、纯文本等需要单独呈现的内容，用带语言标签的代码块输出'
+      + '（例如 ```python、```json、```txt、```bash），界面会按语言显示并带一键复制；',
+  ];
+  if (customSyntaxOn) {
+    syntaxLines.push(
+      `- 强调用 {档位:文字}，档位填数字：2 普通加粗、3 小标题、4 大标题，5 以上越来越大越粗（当前最大 ${boldCap}）；例：{3:小标题}；`,
+      '- 改字色写 {颜色:文字}，颜色用色号或英文名（如 {#e53935:重点}、{red:警告}）；还可加 bg=背景色、border=文字描边色、box=边框盒子色，多个属性用 | 连接并与档位组合，例如 {4|red|bg=yellow:大字红字黄底}、{box=blue:蓝框}；',
+      '- 不要试图改字体（宋体、楷体、等宽等），界面不支持；'
+    );
+  }
+  syntaxLines.push(
+    '- 星号按标准 Markdown：*斜体*、**加粗**、***粗斜体***；',
+    '- 数学公式用 $...$（行内）或 $$...$$（块级，独立成段）；',
+    '- 化学式用 $\\ce{...}$，例如 $\\ce{2H2 + O2 -> 2H2O}$；',
+    '- 脚注用 [^1] 引用，并在文末用 [^1]: 内容 定义；',
+    '- 不要输出 HTML 标签（<details>、<div>、<span>、<br> 等），界面只渲染 Markdown；',
+    '- 需要联网就直接调用搜索工具；不要在正文里写 <tool_result>、<tool_call> 这类工具调用标签，更不能编造工具返回结果；',
+    '- 裸链接和邮箱会自动识别，不必额外加格式。'
   );
+  parts.push(syntaxLines.join('\n'));
 
   const custom = (state.settings.systemPrompt || '').trim();
   if (custom) parts.push(custom);
@@ -214,6 +225,11 @@ function applyMsgScale() {
 function applyBoldLimit() {
   const value = Number(state.settings.boldLimit);
   setBoldLimit(Number.isFinite(value) ? value : 10);
+}
+
+/** 自定义语法总开关：关掉后 {档位|颜色:文字} 与 4 星以上档位都不再渲染 */
+function applyCustomSyntax() {
+  setCustomSyntax(state.settings.customSyntax !== false);
 }
 
 /* ------------------------------ 设备类型 ------------------------------ */
@@ -2551,6 +2567,8 @@ function openSettings() {
       boldInput.value = String(Math.min(20, Math.max(2, cap)));
       if (boldValue) boldValue.value = String(cap);
     }
+    const customSyntaxInput = document.getElementById('setCustomSyntax');
+    if (customSyntaxInput) customSyntaxInput.checked = state.settings.customSyntax !== false;
   } catch (err) {
     console.error('填充设置失败', err);
   }
@@ -2591,12 +2609,14 @@ async function saveSettingsFromForm() {
     autoScrollEnd: $('setAutoScrollEnd').checked,
     msgScale: Number($('setMsgScale').value),
     boldLimit: Number($('setBoldValue').value),
+    customSyntax: $('setCustomSyntax').checked,
   });
   saveSettings();
   applyTheme();
   applyComposerGap();
   applyMsgScale();
   applyBoldLimit();
+  applyCustomSyntax();
   closeSettings();
 
   if (key) {
@@ -2813,6 +2833,12 @@ function bindEvents() {
     if (range) range.value = String(Math.min(20, Math.max(2, cap)));
     state.settings.boldLimit = cap;
     applyBoldLimit();
+    renderAll();
+  });
+  // 自定义语法总开关：关掉后历史消息也要按「不渲染」重画
+  $('setCustomSyntax').addEventListener('change', (e) => {
+    state.settings.customSyntax = e.target.checked;
+    applyCustomSyntax();
     renderAll();
   });
   $('btnCloseSettings').addEventListener('click', closeSettings);
@@ -3503,6 +3529,7 @@ async function init() {
   applyComposerGap();
   applyMsgScale();
   applyBoldLimit();
+  applyCustomSyntax();
   applyFollowState();
   lockPageZoom();
   bindDeviceWatchers();
@@ -3543,7 +3570,8 @@ async function init() {
   }
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    // updateViaCache: 'none' 让浏览器每次都直接拿新的 sw.js，不被 HTTP 缓存卡住
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
   }
 
   bindUpdateCheck();

@@ -1481,13 +1481,33 @@ html.kb-open .chat {
 /* 5 档以上：字号随档位一起变大，描边封顶在 0.6px（否则高档次位会糊成一团黑块） */
 .md strong.tier {
   font-weight: 900;
-  /* 4 档是 1.35em，这里从 5 档 1.4em 起每档 +0.05em */
-  font-size: calc(1.15em + var(--tier) * .05em);
-  line-height: 1.35;
+  /* 4 档是 1.35em，从 5 档 1.4em 起每档 +0.05em，但最多 2.4em：
+     不封顶的话 AI 写个 {800:字} 就会算出 41em 的巨字，把整页撑爆 */
+  /* 行高给到 1.5，给带底色的 inline 元素留出上下空间，避免背景溢出压到相邻行 */
+  font-size: min(2.4em, calc(1.15em + var(--tier) * .05em));
+  line-height: 1.5;
   --stroke: min(.6px, calc(var(--tier) * .06px));
   text-shadow:
     var(--stroke) 0 currentColor,
     calc(var(--stroke) * -1) 0 currentColor;
+}
+
+/* AI 自定义标记的附属样式（颜色走内联，这里只管几何） */
+.md .md-tag-bg {
+  /* 上下内边距 .15em：小于行高留白的一半，普通字号和大字档位都不会溢出；
+     封顶 6px 防止极端档位把背景撑成色砖 */
+  padding: min(.15em, 6px) 3px;
+  border-radius: 4px;
+}
+
+.md .md-tag-border { -webkit-text-stroke-width: .5px; }
+
+.md .md-tag-box {
+  padding: .08em 6px;
+  margin: 0 1px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  /* 盒子带边框，也受行盒高度限制，行高已在 strong.tier 里放宽 */
 }
 
 /* 任务列表语法（- [ ] / - [x]）：按普通列表渲染，已完成项只做淡化划线，

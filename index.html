@@ -235,6 +235,12 @@
         <p class="hint">AI 用 {档位:文字} 标重点：2 普通加粗、3 小标题、4 大标题，5 以上越大越粗；星号保持标准 Markdown（*斜*、**粗**、***粗斜***）。超过上限的按上限显示，AI 也会按这个上限来写。滑杆范围 2–20，数字框可填任意正整数。</p>
 
         <label class="field field-switch">
+          <span>启用自定义强调语法</span>
+          <input id="setCustomSyntax" type="checkbox" checked>
+        </label>
+        <p class="hint">关闭后 {档位|颜色:文字} 这类标记不再渲染（原样显示），AI 也不会收到这部分语法说明；星号回到标准 Markdown。</p>
+
+        <label class="field field-switch">
           <span>自动跟随最新消息</span>
           <input id="setAutoScroll" type="checkbox" checked>
         </label>
