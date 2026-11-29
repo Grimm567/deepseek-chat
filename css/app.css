@@ -1464,12 +1464,16 @@ html.kb-open .chat {
 .md .tier-lg { font-size: 1.35em; line-height: 1.35; font-weight: 900; }
 .md .tier-md { font-size: 1.15em; font-weight: 800; }
 
-/* 5 档以上：字号不再放大，用描边继续加粗（--tier 是档位，越大越粗） */
+/* 5 档以上：字号随档位一起变大，描边封顶在 0.6px（否则高档次位会糊成一团黑块） */
 .md strong.tier {
   font-weight: 900;
+  /* 4 档是 1.35em，这里从 5 档 1.4em 起每档 +0.05em */
+  font-size: calc(1.15em + var(--tier) * .05em);
+  line-height: 1.35;
+  --stroke: min(.6px, calc(var(--tier) * .06px));
   text-shadow:
-    calc(var(--tier) * .1px) 0 currentColor,
-    calc(var(--tier) * -.1px) 0 currentColor;
+    var(--stroke) 0 currentColor,
+    calc(var(--stroke) * -1) 0 currentColor;
 }
 
 /* 任务列表语法（- [ ] / - [x]）：按普通列表渲染，已完成项只做淡化划线，

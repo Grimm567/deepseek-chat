@@ -29,13 +29,23 @@
       link.onerror = function () { loadCss(index + 1); };
       document.head.appendChild(link);
     }
+    function afterAll() {
+      if (window.__ds && typeof window.__ds.renderAll === 'function') window.__ds.renderAll();
+    }
+    // mhchem：支持 \ce{...} 化学式。加载失败也不影响普通公式，只是化学式降级成文本。
+    function loadMhchem(index) {
+      if (index >= SOURCES.length) { afterAll(); return; }
+      var script = document.createElement('script');
+      script.src = SOURCES[index] + 'contrib/mhchem.min.js';
+      script.onload = afterAll;
+      script.onerror = function () { loadMhchem(index + 1); };
+      document.head.appendChild(script);
+    }
     function loadJs(index) {
       if (index >= SOURCES.length) return;
       var script = document.createElement('script');
       script.src = SOURCES[index] + 'katex.min.js';
-      script.onload = function () {
-        if (window.__ds && typeof window.__ds.renderAll === 'function') window.__ds.renderAll();
-      };
+      script.onload = function () { loadMhchem(index); };
       script.onerror = function () { loadJs(index + 1); };
       document.head.appendChild(script);
     }

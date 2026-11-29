@@ -28,6 +28,22 @@ export function setBoldLimit(n) {
   boldLimit = Number.isFinite(v) ? Math.max(2, Math.min(30, Math.round(v))) : 10;
 }
 
+// 自定义颜色语法允许的英文色名（只认白名单，避免把任意文本当颜色注入）
+const NAMED_COLORS = new Set([
+  'red', 'orange', 'amber', 'yellow', 'lime', 'green', 'teal', 'cyan', 'blue',
+  'indigo', 'violet', 'purple', 'pink', 'rose', 'brown', 'gray', 'grey',
+  'black', 'white', 'silver', 'gold', 'navy', 'maroon', 'olive', 'magenta',
+  'coral', 'salmon', 'sky', 'emerald',
+]);
+
+/** 校验颜色值：只接受 #RGB / #RRGGBB / #RRGGBBAA 或白名单色名 */
+function normalizeColor(raw) {
+  const c = String(raw).trim();
+  if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(c)) return c;
+  const lower = c.toLowerCase();
+  return NAMED_COLORS.has(lower) ? lower : '';
+}
+
 /* ------------------------------- 代码高亮 ------------------------------- */
 
 const RE = {
@@ -266,6 +282,13 @@ function inline(text, stash) {
   s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
   s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
   s = s.replace(/(^|[^_\w])_([^_\n]+)_(?!_)/g, '$1<em>$2</em>');
+
+  // 自定义颜色语法：{颜色:文本}。颜色写十六进制色号或常见英文色名，
+  // 放在加粗/斜体之后处理，所以可以和标题档位互相嵌套。
+  s = s.replace(/\{([#a-zA-Z][#a-zA-Z0-9]{2,19}):([^{}\n]{1,300})\}/g, (m, color, text) => {
+    const safe = normalizeColor(color);
+    return safe ? `<span class="md-color" style="color:${safe}">${text}</span>` : m;
+  });
 
   // 裸链接 / 邮箱自动识别
   s = s.replace(/(^|[\s(（])((?:https?:\/\/)[^\s<>()"'，。；、！？（）]+)/g,
