@@ -1490,6 +1490,20 @@ html.kb-open .chat {
     calc(var(--stroke) * -1) 0 currentColor;
 }
 
+/* AI 自定义标记的附属样式（颜色走内联，这里只管几何） */
+.md .md-tag-bg {
+  padding: 0 3px;
+  border-radius: 4px;
+}
+
+.md .md-tag-border { -webkit-text-stroke-width: .5px; }
+
+.md .md-tag-box {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
 /* 任务列表语法（- [ ] / - [x]）：按普通列表渲染，已完成项只做淡化划线，
    不放可点击的勾选框 —— 对话场景里勾选没有任何实际对象可对应 */
 .md .task-done { color: var(--text-3); text-decoration: line-through; }

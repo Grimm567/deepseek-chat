@@ -291,24 +291,39 @@ function inline(text, stash) {
   s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
   s = s.replace(/(^|[^_\w])_([^_\n]+)_(?!_)/g, '$1<em>$2</em>');
 
-  // 统一的自定义标记：{档位:文字}、{颜色:文字}、{档位|颜色:文字}
-  // 档位是数字（2 起），颜色是色号或英文名，两者可组合，例如 {4|#e53935:大号红字}
-  s = s.replace(/\{([#a-zA-Z0-9|]{1,40}):([^{}\n]{1,300})\}/g, (m, spec, text) => {
+  // 统一的自定义标记：{属性:文字}，多个属性用 | 连接。
+  // 支持：数字档位、前景色、bg=背景色、border=文字描边色、box=边框盒子色。
+  // 例如 {4|red:大字红字}、{bg=yellow:黄底}、{box=blue:蓝框}、{border=#e53935:红描边}
+  s = s.replace(/\{([#a-zA-Z0-9|=_.\-]{1,80}):([^{}\n]{1,300})\}/g, (m, spec, text) => {
     const parts = spec.split('|').filter(Boolean);
     let tier = 0;
     let color = '';
+    let bg = '';
+    let border = '';
+    let box = '';
     for (const part of parts) {
-      if (/^\d{1,4}$/.test(part)) {
+      const eq = part.indexOf('=');
+      if (eq > 0) {
+        const key = part.slice(0, eq).toLowerCase();
+        const value = normalizeColor(part.slice(eq + 1));
+        if (!value) continue;
+        if (key === 'bg') bg = value;
+        else if (key === 'border') border = value;
+        else if (key === 'box') box = value;
+      } else if (/^\d{1,4}$/.test(part)) {
         const n = Math.min(Number(part), boldLimit);
         if (n >= 2) tier = Math.max(tier, n);
       } else {
         const c = normalizeColor(part);
-        if (c) color = c;
+        if (c && !color) color = c;
       }
     }
-    if (!tier && !color) return m;
+    if (!tier && !color && !bg && !border && !box) return m;
     let html = tier ? tierHtml(tier, text) : text;
-    if (color) html = `<span class="md-color" style="color:${color}">${html}</span>`;
+    if (color) html = `<span class="md-tag" style="color:${color}">${html}</span>`;
+    if (bg) html = `<span class="md-tag md-tag-bg" style="background:${bg}">${html}</span>`;
+    if (border) html = `<span class="md-tag md-tag-border" style="-webkit-text-stroke-color:${border}">${html}</span>`;
+    if (box) html = `<span class="md-tag md-tag-box" style="border-color:${box}">${html}</span>`;
     return html;
   });
 
