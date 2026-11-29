@@ -152,7 +152,7 @@ function composeSystemPrompt() {
   // 自动插入的输出约定：只出现在发给模型的系统提示里，不会写进设置里的「系统提示词」输入框，
   // 并且排在用户自定义提示词之前。
   // 强调档位上限来自设置面板，提示词随设置变化
-  const boldCap = Math.max(2, Math.min(30, Number(state.settings.boldLimit) || 10));
+  const boldCap = Math.max(1, Math.round(Number(state.settings.boldLimit) || 10));
   parts.push(
     '回答使用 Markdown。界面支持以下语法，请按需使用：\n'
     + '- 代码、配置、数据、日志、纯文本等需要单独呈现的内容，用带语言标签的代码块输出'
@@ -2544,11 +2544,12 @@ function openSettings() {
     }
 
     const boldInput = document.getElementById('setBoldLimit');
+    const boldValue = document.getElementById('setBoldValue');
     if (boldInput) {
-      const cap = Number(state.settings.boldLimit);
-      boldInput.value = String(Number.isFinite(cap) ? Math.min(20, Math.max(2, cap)) : 10);
-      const boldLabel = document.getElementById('boldValue');
-      if (boldLabel) boldLabel.textContent = boldInput.value;
+      const raw = Number(state.settings.boldLimit);
+      const cap = Number.isFinite(raw) && raw >= 1 ? Math.round(raw) : 10;
+      boldInput.value = String(Math.min(20, Math.max(2, cap)));
+      if (boldValue) boldValue.value = String(cap);
     }
   } catch (err) {
     console.error('填充设置失败', err);
@@ -2589,7 +2590,7 @@ async function saveSettingsFromForm() {
     autoScroll: $('setAutoScroll').checked,
     autoScrollEnd: $('setAutoScrollEnd').checked,
     msgScale: Number($('setMsgScale').value),
-    boldLimit: Number($('setBoldLimit').value),
+    boldLimit: Number($('setBoldValue').value),
   });
   saveSettings();
   applyTheme();
@@ -2796,8 +2797,20 @@ function bindEvents() {
   });
   $('setBoldLimit').addEventListener('input', (e) => {
     const cap = Number(e.target.value);
-    $('boldValue').textContent = String(cap);
+    const box = $('setBoldValue');
+    if (box) box.value = String(cap);
     // 档位上限变了，历史消息也要按新上限重渲染
+    state.settings.boldLimit = cap;
+    applyBoldLimit();
+    renderAll();
+  });
+  // 数字框：可填任意正整数，滑杆只是快捷方式，超过 20 时滑杆停在上限
+  $('setBoldValue').addEventListener('change', (e) => {
+    const raw = Number(e.target.value);
+    const cap = Number.isFinite(raw) && raw >= 1 ? Math.round(raw) : 10;
+    e.target.value = String(cap);
+    const range = $('setBoldLimit');
+    if (range) range.value = String(Math.min(20, Math.max(2, cap)));
     state.settings.boldLimit = cap;
     applyBoldLimit();
     renderAll();

@@ -1262,6 +1262,20 @@ html.kb-open .chat {
   margin-bottom: 6px;
 }
 
+/* 设置标签里内嵌的数字输入（如强调档位上限）：小尺寸、居中 */
+.field > span input[type="number"] {
+  width: 58px;
+  margin: 0 2px;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  text-align: center;
+}
+
 .field input,
 .field textarea,
 .field select {

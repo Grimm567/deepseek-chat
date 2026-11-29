@@ -25,7 +25,8 @@ let boldLimit = 10;
 
 export function setBoldLimit(n) {
   const v = Number(n);
-  boldLimit = Number.isFinite(v) ? Math.max(2, Math.min(30, Math.round(v))) : 10;
+  // 允许任意正整数；只做一个防呆上限，避免异常值撑爆样式计算
+  boldLimit = Number.isFinite(v) && v >= 1 ? Math.min(999, Math.round(v)) : 10;
 }
 
 // 自定义颜色语法允许的英文色名（只认白名单，避免把任意文本当颜色注入）
