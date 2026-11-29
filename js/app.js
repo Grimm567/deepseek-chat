@@ -3543,7 +3543,8 @@ async function init() {
   }
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    // updateViaCache: 'none' 让浏览器每次都直接拿新的 sw.js，不被 HTTP 缓存卡住
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
   }
 
   bindUpdateCheck();
