@@ -278,12 +278,14 @@ function inline(text, stash) {
     token(`<sup class="fn-ref"><a href="#fn-${escapeHtml(id)}" id="fnref-${escapeHtml(id)}">[${escapeHtml(id)}]</a></sup>`)
   );
 
-  // 加粗分档：星号越多越粗（2 = 普通加粗，3/4 = 标题档，5 以上继续加粗）。
-  // 星号是兼容语法，主推 {档位:文字} 数字写法（见下），因为堆叠星号模型容易数错。
-  s = s.replace(/(\*{2,})([^*\n]+?)\1/g, (m, stars, text) => {
+  // 星号按标准 Markdown 解析 1~3 个：*斜体*、**加粗**、***粗斜体***。
+  // 4 个及以上仍是自定义档位（兼容旧写法），新写法优先用 {档位:文字}。
+  s = s.replace(/(\*{4,})([^*\n]+?)\1/g, (m, stars, text) => {
     const n = Math.min(stars.length, boldLimit);
     return tierHtml(n, text);
   });
+  s = s.replace(/\*{3}([^*\n]+?)\*{3}/g, '<strong><em>$1</em></strong>');
+  s = s.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
   s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
   s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
