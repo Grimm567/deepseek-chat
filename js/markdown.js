@@ -45,6 +45,14 @@ function normalizeColor(raw) {
   return NAMED_COLORS.has(lower) ? lower : '';
 }
 
+/** 按档位生成强调标签：2 普通加粗，3/4 标题档，5+ 靠字号与描边继续加强 */
+function tierHtml(n, text) {
+  if (n <= 2) return `<strong>${text}</strong>`;
+  if (n === 3) return `<strong class="tier-md">${text}</strong>`;
+  if (n === 4) return `<strong class="tier-lg">${text}</strong>`;
+  return `<strong class="tier" style="--tier:${n}">${text}</strong>`;
+}
+
 /* ------------------------------- 代码高亮 ------------------------------- */
 
 const RE = {
@@ -271,24 +279,35 @@ function inline(text, stash) {
   );
 
   // 加粗分档：星号越多越粗（2 = 普通加粗，3/4 = 标题档，5 以上继续加粗）。
-  // 档位上限由设置决定，超过上限的按上限档显示。
+  // 星号是兼容语法，主推 {档位:文字} 数字写法（见下），因为堆叠星号模型容易数错。
   s = s.replace(/(\*{2,})([^*\n]+?)\1/g, (m, stars, text) => {
     const n = Math.min(stars.length, boldLimit);
-    if (n === 2) return `<strong>${text}</strong>`;
-    if (n === 3) return `<strong class="tier-md">${text}</strong>`;
-    if (n === 4) return `<strong class="tier-lg">${text}</strong>`;
-    return `<strong class="tier" style="--tier:${n}">${text}</strong>`;
+    return tierHtml(n, text);
   });
   s = s.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
   s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
   s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
   s = s.replace(/(^|[^_\w])_([^_\n]+)_(?!_)/g, '$1<em>$2</em>');
 
-  // 自定义颜色语法：{颜色:文本}。颜色写十六进制色号或常见英文色名，
-  // 放在加粗/斜体之后处理，所以可以和标题档位互相嵌套。
-  s = s.replace(/\{([#a-zA-Z][#a-zA-Z0-9]{2,19}):([^{}\n]{1,300})\}/g, (m, color, text) => {
-    const safe = normalizeColor(color);
-    return safe ? `<span class="md-color" style="color:${safe}">${text}</span>` : m;
+  // 统一的自定义标记：{档位:文字}、{颜色:文字}、{档位|颜色:文字}
+  // 档位是数字（2 起），颜色是色号或英文名，两者可组合，例如 {4|#e53935:大号红字}
+  s = s.replace(/\{([#a-zA-Z0-9|]{1,40}):([^{}\n]{1,300})\}/g, (m, spec, text) => {
+    const parts = spec.split('|').filter(Boolean);
+    let tier = 0;
+    let color = '';
+    for (const part of parts) {
+      if (/^\d{1,4}$/.test(part)) {
+        const n = Math.min(Number(part), boldLimit);
+        if (n >= 2) tier = Math.max(tier, n);
+      } else {
+        const c = normalizeColor(part);
+        if (c) color = c;
+      }
+    }
+    if (!tier && !color) return m;
+    let html = tier ? tierHtml(tier, text) : text;
+    if (color) html = `<span class="md-color" style="color:${color}">${html}</span>`;
+    return html;
   });
 
   // 裸链接 / 邮箱自动识别
