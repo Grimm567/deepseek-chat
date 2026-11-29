@@ -2617,6 +2617,8 @@ async function doImport(file) {
   try {
     toast('正在解析…');
     const imported = await importArchive(file);
+    // 兜底：老数据里可能缺少 parentId（会被当成同一父节点下的分支），这里补成线性链
+    migrateSessions(imported);
     let added = 0;
     let merged = 0;
     for (const session of imported) {
@@ -3345,12 +3347,16 @@ function bindViewport() {
       root.style.setProperty('--vvh', fullHeight);
       root.style.setProperty('--vvy', '0px');
       root.classList.remove('kb-open');
+      root.classList.remove('app-shifted');
       return;
     }
 
     // 键盘弹起时让整个应用跟随可视区域收缩，并用 offsetTop 抵消页面整体上移
     root.style.setProperty('--vvh', vv.height + 'px');
     root.style.setProperty('--vvy', vv.offsetTop + 'px');
+    // 只有真的发生整体上移才给 .app 加 transform：平时不加，避免整个应用变合成层，
+    // 否则 iOS 里在输入框长按选字会明显卡顿
+    root.classList.toggle('app-shifted', vv.offsetTop > 0);
     root.classList.toggle('kb-open', keyboardOpen);
     // 这里刻意不滚到底：点输入框只是要打字，不该把正在看的上下文顶走。
     // 真正需要「到底」的时机是发送消息（renderAll）和生成结束，那些地方各自会滚。

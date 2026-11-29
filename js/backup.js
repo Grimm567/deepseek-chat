@@ -321,7 +321,7 @@ function findParentFile(messages, child) {
 }
 
 /** 归档会话 -> 本地会话 */
-function archiveToSession(archive, files, fallbackTitle) {
+export function archiveToSession(archive, files, fallbackTitle) {
   const messages = pathFromCurrent(archive.messages || [], archive.current_message_id);
   const out = [];
   let previousUser = null;
@@ -350,6 +350,9 @@ function archiveToSession(archive, files, fallbackTitle) {
       const item = {
         id: `u_${msg.id}_${Math.random().toString(36).slice(2, 7)}`,
         role: 'user',
+        // 必须显式记录父节点：否则导入后所有消息都会挤在根节点下，
+        // 表现为「全部 AI 回复变成同一条消息的 N 个分支、用户发言全部消失」
+        parentId: out.length ? out[out.length - 1].id : null,
         content: pickText(frags, 'REQUEST'),
         images,
         ts: parseIso(msg.inserted_at),
@@ -361,6 +364,7 @@ function archiveToSession(archive, files, fallbackTitle) {
       out.push({
         id: `a_${msg.id}_${Math.random().toString(36).slice(2, 7)}`,
         role: 'assistant',
+        parentId: previousUser.id,
         content: pickText(frags, 'RESPONSE'),
         reasoning: pickText(frags, 'THINK'),
         thinking: !!msg.thinking_enabled,
@@ -376,6 +380,7 @@ function archiveToSession(archive, files, fallbackTitle) {
     createdAt: parseIso(archive.inserted_at),
     updatedAt: parseIso(archive.updated_at),
     pinned: false,
+    choice: {},
     messages: out,
   };
 }

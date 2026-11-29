@@ -69,10 +69,12 @@ body { overflow: hidden; }
   height: 100vh;
   height: 100dvh;
   height: var(--vvh, 100dvh);
-  /* 键盘弹起时 visualViewport 可能整体上移，靠 offsetTop 把内容顶回正确位置 */
-  transform: translateY(var(--vvy, 0px));
+  /* 只有键盘把可视区整体上移时才做位移（JS 切 app-shifted 类）。
+     常驻 transform 会让整个应用变成合成层，iOS 里输入框的长按选字会明显发卡。 */
   overflow: hidden;
 }
+
+html.app-shifted .app { transform: translateY(var(--vvy, 0px)); }
 
 /* ------------------------------ 侧栏 ------------------------------ */
 
@@ -923,7 +925,13 @@ html[data-device="desktop"] .msg-actions { display: none; }
 .scroll-bottom {
   position: absolute;
   right: 16px;
-  bottom: calc(var(--composer-h, 96px) + 12px);
+  /* 挂在输入框容器上，永远停在输入框正上方：不再依赖 JS 测量的 --composer-h。
+     那个变量由 ResizeObserver 更新，键盘动画期间 iOS 会延后回调，旧方案里
+     变量一滞后按钮就会掉进输入框、只露半截。 */
+  bottom: 100%;
+  /* 容器本身有 8px 上内边距，这里补足到与输入框保持 12px 间距 */
+  margin-bottom: 4px;
+  z-index: 3;
   width: 42px;
   height: 42px;
   display: grid;
@@ -1489,11 +1497,25 @@ html.kb-open .chat {
   .msg-actions,
   .msg .act,
   .md .code-bar,
-  .msg-editor,
   .sheet,
   .sheet-item {
     -webkit-user-select: none;
     -webkit-touch-callout: none;
+    user-select: none;
+  }
+
+  /* 输入框与修改框里的文字必须能长按框选（.msg-editor 之前被整块禁选，
+     长按还会和系统手势打架，表现为卡顿） */
+  .composer textarea,
+  .msg-editor textarea {
+    -webkit-user-select: text;
+    -webkit-touch-callout: default;
+    user-select: text;
+    touch-action: auto;
+  }
+
+  .msg-editor button {
+    -webkit-user-select: none;
     user-select: none;
   }
 
@@ -1614,7 +1636,8 @@ html[data-theme='dark'] .tk-n { color: #ffb74d; }
   /* 桌面端「回到底部」按钮放大 */
   .scroll-bottom {
     right: 24px;
-    bottom: calc(var(--composer-h, 96px) + 16px);
+    bottom: 100%;
+    margin-bottom: 8px;
     width: 48px;
     height: 48px;
   }
