@@ -1481,8 +1481,9 @@ html.kb-open .chat {
 /* 5 档以上：字号随档位一起变大，描边封顶在 0.6px（否则高档次位会糊成一团黑块） */
 .md strong.tier {
   font-weight: 900;
-  /* 4 档是 1.35em，这里从 5 档 1.4em 起每档 +0.05em */
-  font-size: calc(1.15em + var(--tier) * .05em);
+  /* 4 档是 1.35em，从 5 档 1.4em 起每档 +0.05em，但最多 2.4em：
+     不封顶的话 AI 写个 {800:字} 就会算出 41em 的巨字，把整页撑爆 */
+  font-size: min(2.4em, calc(1.15em + var(--tier) * .05em));
   line-height: 1.35;
   --stroke: min(.6px, calc(var(--tier) * .06px));
   text-shadow:
@@ -1492,9 +1493,9 @@ html.kb-open .chat {
 
 /* AI 自定义标记的附属样式（颜色走内联，这里只管几何） */
 .md .md-tag-bg {
-  /* 上下用 em 内边距：inline 元素不会撑行高，但能把背景撑满整行高度，
-     大字档位时也不会只包住字形、露出上下空隙；0.25em 接近行高 1.6 的留白 */
-  padding: .25em 3px;
+  /* 上下用 em 内边距：inline 元素不会撑行高，但能把背景撑满整行高度。
+     同时封顶 6px，避免高档次位下背景被放大成一整块色砖 */
+  padding: min(.25em, 6px) 3px;
   border-radius: 4px;
 }
 
