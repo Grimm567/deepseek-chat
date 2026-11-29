@@ -1663,15 +1663,19 @@ html[data-theme='dark'] .tk-n { color: #ffb74d; }
 
 .msg-nav {
   position: fixed;
-  right: 4px;
-  top: 50%;
-  transform: translateY(-50%);
+  right: 0;
+  top: 0;
+  bottom: 0;
+  /* 整条右边缘都是热区：不必精确点到刻度上也能唤出菜单 */
+  width: 40px;
   z-index: 30;
   display: none;
+  align-items: center;
+  justify-content: flex-end;
 }
 
 /* 只在桌面端、且窗口够宽时出现 */
-html[data-device="desktop"] .msg-nav { display: block; }
+html[data-device="desktop"] .msg-nav { display: flex; }
 html[data-device="desktop"] .msg-nav.empty { display: none; }
 
 @media (max-width: 1024px) {
@@ -1682,8 +1686,12 @@ html[data-device="desktop"] .msg-nav.empty { display: none; }
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: clamp(2px, calc(62vh / var(--nav-count, 10)), 8px);
+  /* 间距按消息条数压缩，保证整列不超出屏幕：留出 2px 给刻度本身 */
+  gap: clamp(1px, calc(62vh / var(--nav-count, 10) - 2px), 8px);
   padding: 10px 6px;
+  max-height: 62vh;
+  /* 极端情况下（几百条消息）也绝不超出屏幕：裁掉而不是撑出视口 */
+  overflow: hidden;
 }
 
 .msg-nav-tick {

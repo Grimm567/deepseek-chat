@@ -1199,13 +1199,17 @@ function ensureMessageNav() {
   document.body.appendChild(navEl);
   navPopEl = navEl.querySelector('.msg-nav-pop');
 
+  let showTimer = 0;
   const show = () => {
     clearTimeout(navHideTimer);
-    navPopEl.hidden = false;
+    clearTimeout(showTimer);
+    // 整条右边缘都是热区，稍微延迟一下再弹，避免鼠标路过就闪出菜单
+    showTimer = setTimeout(() => { navPopEl.hidden = false; }, 120);
   };
   const hideLater = () => {
+    clearTimeout(showTimer);
     clearTimeout(navHideTimer);
-    navHideTimer = setTimeout(() => { navPopEl.hidden = true; }, 180);
+    navHideTimer = setTimeout(() => { navPopEl.hidden = true; }, 200);
   };
   navEl.addEventListener('mouseenter', show);
   navEl.addEventListener('mouseleave', hideLater);
