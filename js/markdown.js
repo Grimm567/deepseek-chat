@@ -20,6 +20,14 @@ export function escapeHtml(value) {
   }[c]));
 }
 
+// 强调档位上限：由设置面板控制。渲染时超过上限的星号按上限档处理。
+let boldLimit = 10;
+
+export function setBoldLimit(n) {
+  const v = Number(n);
+  boldLimit = Number.isFinite(v) ? Math.max(2, Math.min(30, Math.round(v))) : 10;
+}
+
 /* ------------------------------- 代码高亮 ------------------------------- */
 
 const RE = {
@@ -245,10 +253,15 @@ function inline(text, stash) {
     token(`<sup class="fn-ref"><a href="#fn-${escapeHtml(id)}" id="fnref-${escapeHtml(id)}">[${escapeHtml(id)}]</a></sup>`)
   );
 
-  // 加粗分档：****大标题**** / ***小标题*** / **普通加粗**
-  s = s.replace(/\*{4}([^*\n]+)\*{4}/g, (_, t) => `<strong class="tier-lg">${t}</strong>`);
-  s = s.replace(/\*{3}([^*\n]+)\*{3}/g, (_, t) => `<strong class="tier-md">${t}</strong>`);
-  s = s.replace(/\*\*([^*\n]+)\*\*/g, (_, t) => `<strong>${t}</strong>`);
+  // 加粗分档：星号越多越粗（2 = 普通加粗，3/4 = 标题档，5 以上继续加粗）。
+  // 档位上限由设置决定，超过上限的按上限档显示。
+  s = s.replace(/(\*{2,})([^*\n]+?)\1/g, (m, stars, text) => {
+    const n = Math.min(stars.length, boldLimit);
+    if (n === 2) return `<strong>${text}</strong>`;
+    if (n === 3) return `<strong class="tier-md">${text}</strong>`;
+    if (n === 4) return `<strong class="tier-lg">${text}</strong>`;
+    return `<strong class="tier" style="--tier:${n}">${text}</strong>`;
+  });
   s = s.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
   s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
   s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');

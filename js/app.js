@@ -1,4 +1,4 @@
-import { renderMarkdown, renderBlocks } from './markdown.js';
+import { renderMarkdown, renderBlocks, setBoldLimit } from './markdown.js';
 import { streamMessage, verifyKey, ApiError, DEFAULT_BASE_URL, DEFAULT_MODEL } from './api.js';
 import * as db from './db.js';
 import { exportArchive, importArchive } from './backup.js';
@@ -19,6 +19,8 @@ const DEFAULTS = {
   autoScroll: true,
   // 一轮回答结束后是否强制滚到底（与「流式期间是否跟随」分开控制）
   autoScrollEnd: true,
+  // 强调档位上限：星号最多叠到几档（渲染时超过上限按上限显示，提示词也会跟着变）
+  boldLimit: 10,
   msgScale: 1,
 };
 
@@ -149,11 +151,14 @@ function composeSystemPrompt() {
 
   // 自动插入的输出约定：只出现在发给模型的系统提示里，不会写进设置里的「系统提示词」输入框，
   // 并且排在用户自定义提示词之前。
+  // 强调档位上限来自设置面板，提示词随设置变化
+  const boldCap = Math.max(2, Math.min(30, Number(state.settings.boldLimit) || 10));
   parts.push(
     '回答使用 Markdown。界面支持以下语法，请按需使用：\n'
     + '- 代码、配置、数据、日志、纯文本等需要单独呈现的内容，用带语言标签的代码块输出'
     + '（例如 ```python、```json、```txt、```bash），界面会按语言显示并带一键复制；\n'
-    + '- 强调分三档：**普通加粗**、***小标题***、****大标题****；\n'
+    + `- 强调用星号包围，星号越多越粗：**普通加粗**、***小标题***、****大标题****，`
+    + `5 个以上继续加粗（最多 ${boldCap} 个星号）；\n`
     + '- 数学公式用 $...$（行内）或 $$...$$（块级，独立成段）；\n'
     + '- 脚注用 [^1] 引用，并在文末用 [^1]: 内容 定义；\n'
     + '- 不要输出 HTML 标签（<details>、<div>、<span>、<br> 等），界面只渲染 Markdown；\n'
@@ -201,6 +206,12 @@ function applyMsgScale() {
   const value = Number(state.settings.msgScale);
   const scale = Number.isFinite(value) && value > 0 ? Math.min(1.5, Math.max(0.85, value)) : 1;
   document.documentElement.style.setProperty('--msg-scale', String(scale));
+}
+
+/** 强调档位上限：交给渲染器，超过上限的星号按上限显示 */
+function applyBoldLimit() {
+  const value = Number(state.settings.boldLimit);
+  setBoldLimit(Number.isFinite(value) ? value : 10);
 }
 
 /* ------------------------------ 设备类型 ------------------------------ */
@@ -2529,6 +2540,14 @@ function openSettings() {
       const scaleLabel = document.getElementById('scaleValue');
       if (scaleLabel) scaleLabel.textContent = Math.round(Number(scaleInput.value) * 100) + '%';
     }
+
+    const boldInput = document.getElementById('setBoldLimit');
+    if (boldInput) {
+      const cap = Number(state.settings.boldLimit);
+      boldInput.value = String(Number.isFinite(cap) ? Math.min(20, Math.max(2, cap)) : 10);
+      const boldLabel = document.getElementById('boldValue');
+      if (boldLabel) boldLabel.textContent = boldInput.value;
+    }
   } catch (err) {
     console.error('填充设置失败', err);
   }
@@ -2568,11 +2587,13 @@ async function saveSettingsFromForm() {
     autoScroll: $('setAutoScroll').checked,
     autoScrollEnd: $('setAutoScrollEnd').checked,
     msgScale: Number($('setMsgScale').value),
+    boldLimit: Number($('setBoldLimit').value),
   });
   saveSettings();
   applyTheme();
   applyComposerGap();
   applyMsgScale();
+  applyBoldLimit();
   closeSettings();
 
   if (key) {
@@ -2770,6 +2791,14 @@ function bindEvents() {
     // 实时预览，点“保存”才会写进本地设置
     state.settings.msgScale = scale;
     applyMsgScale();
+  });
+  $('setBoldLimit').addEventListener('input', (e) => {
+    const cap = Number(e.target.value);
+    $('boldValue').textContent = String(cap);
+    // 档位上限变了，历史消息也要按新上限重渲染
+    state.settings.boldLimit = cap;
+    applyBoldLimit();
+    renderAll();
   });
   $('btnCloseSettings').addEventListener('click', closeSettings);
   $('btnSaveSettings').addEventListener('click', saveSettingsFromForm);
@@ -3458,6 +3487,7 @@ async function init() {
   applyDeviceClass();
   applyComposerGap();
   applyMsgScale();
+  applyBoldLimit();
   applyFollowState();
   lockPageZoom();
   bindDeviceWatchers();

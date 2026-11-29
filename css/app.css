@@ -1461,8 +1461,16 @@ html.kb-open .chat {
 }
 
 /* 加粗三档：****大标题**** / ***小标题*** / **普通加粗** */
-.md .tier-lg { font-size: 1.35em; line-height: 1.35; }
-.md .tier-md { font-size: 1.15em; }
+.md .tier-lg { font-size: 1.35em; line-height: 1.35; font-weight: 900; }
+.md .tier-md { font-size: 1.15em; font-weight: 800; }
+
+/* 5 档以上：字号不再放大，用描边继续加粗（--tier 是档位，越大越粗） */
+.md strong.tier {
+  font-weight: 900;
+  text-shadow:
+    calc(var(--tier) * .1px) 0 currentColor,
+    calc(var(--tier) * -.1px) 0 currentColor;
+}
 
 /* 任务列表语法（- [ ] / - [x]）：按普通列表渲染，已完成项只做淡化划线，
    不放可点击的勾选框 —— 对话场景里勾选没有任何实际对象可对应 */
