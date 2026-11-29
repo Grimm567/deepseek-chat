@@ -1492,14 +1492,16 @@ html.kb-open .chat {
 
 /* AI 自定义标记的附属样式（颜色走内联，这里只管几何） */
 .md .md-tag-bg {
-  padding: 0 3px;
+  /* 上下用 em 内边距：inline 元素不会撑行高，但能把背景撑满整行高度，
+     大字档位时也不会只包住字形、露出上下空隙；0.25em 接近行高 1.6 的留白 */
+  padding: .25em 3px;
   border-radius: 4px;
 }
 
 .md .md-tag-border { -webkit-text-stroke-width: .5px; }
 
 .md .md-tag-box {
-  padding: 1px 6px;
+  padding: .1em 6px;
   border: 1px solid var(--line);
   border-radius: 6px;
 }

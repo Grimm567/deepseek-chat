@@ -319,11 +319,14 @@ function inline(text, stash) {
       }
     }
     if (!tier && !color && !bg && !border && !box) return m;
-    let html = tier ? tierHtml(tier, text) : text;
+    // 从内到外：先套颜色/背景/描边/盒子，最后套档位。
+    // 档位放最外层，内部元素的字号和 em 内边距都跟着档位缩放，背景才会撑满大字。
+    let html = text;
     if (color) html = `<span class="md-tag" style="color:${color}">${html}</span>`;
     if (bg) html = `<span class="md-tag md-tag-bg" style="background:${bg}">${html}</span>`;
     if (border) html = `<span class="md-tag md-tag-border" style="-webkit-text-stroke-color:${border}">${html}</span>`;
     if (box) html = `<span class="md-tag md-tag-box" style="border-color:${box}">${html}</span>`;
+    if (tier) html = tierHtml(tier, html);
     return html;
   });
 
