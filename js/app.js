@@ -649,6 +649,8 @@ function renderAll() {
     dom.messages.innerHTML = '';
     renderMessageNav();
   }
+  // 切换/新建会话后同步「正在修改」条：编辑态只属于原会话
+  syncEditBar();
   updateSendButton();
   scrollToBottom(true);
 }
@@ -904,6 +906,22 @@ function messageNode(msg, index, session, variantInfo) {
       sources.appendChild(a);
     });
     wrap.appendChild(sources);
+  }
+
+  // 截断/空正文提示：搜索后模型没继续写、或撞上长度上限时，给用户一个明确出口
+  if (!msg.pending && !msg.error) {
+    const bodyText = messageContentText(msg).trim();
+    const hasToolBlocks = Array.isArray(msg.blocks)
+      && msg.blocks.some((b) => b && (b.type === 'search' || b.type === 'tool' || b.type === 'open'));
+    let note = '';
+    if (!bodyText && hasToolBlocks) {
+      note = '搜索完成了，但模型没有生成正文。可以点「重新生成」再试一次';
+    } else if (!bodyText && msg.status === 'done') {
+      note = '这条回答没有正文。可以点「重新生成」再试一次';
+    } else if (msg.stopReason === 'max_tokens') {
+      note = '回答达到长度上限被截断，可以点「继续生成」接着写';
+    }
+    if (note) wrap.appendChild(el('div', 'msg-note', note));
   }
 
   // 本轮请求计时：首字延迟 / 生成耗时 / 吞吐量（旧消息没有这个字段就不显示）
@@ -1840,6 +1858,7 @@ async function send() {
   // 编辑后重发：新问题挂在同一个父节点下，成为兄弟分支，后续对话各走各的
   const editFrom = state.editFrom;
   state.editFrom = null;
+  syncEditBar();
   if (editFrom && editFrom.sessionId === session.id) {
     const old = session.messages.find((m) => m.id === editFrom.messageId);
     if (old && old.role === 'user') {
@@ -2247,11 +2266,48 @@ function editMessage(session, index) {
   if (!msg || msg.role !== 'user' || isStreaming(session.id)) return;
   dom.input.value = msg.content || '';
   state.draftImages = (msg.images || []).slice();
+  state.draftFiles = (msg.files || []).slice();
   // 发送时从这里截断，等同「改完重问」
   state.editFrom = { sessionId: session.id, messageId: msg.id };
   autoGrow();
   updateSendButton();
+  // 必须重绘附件栏：之前漏了这一步，编辑带附件的消息时要手动增删一次才显示
+  renderDraft();
+  syncEditBar();
   dom.input.focus();
+}
+
+/** 输入框上方的「正在修改」提示条：显示当前处于编辑态，并提供取消出口 */
+function syncEditBar() {
+  const wrap = dom.composer && dom.composer.closest ? dom.composer.closest('.composer-wrap') : null;
+  if (!wrap) return;
+  let bar = wrap.querySelector('.edit-bar');
+  const editing = !!(state.editFrom && state.editFrom.sessionId === state.currentId);
+  if (!editing) {
+    if (bar) bar.remove();
+    return;
+  }
+  if (bar) return;
+  bar = el('div', 'edit-bar');
+  const label = el('span', 'edit-bar-label', '正在修改此消息');
+  const cancel = el('button', 'edit-bar-cancel', '取消');
+  cancel.type = 'button';
+  cancel.addEventListener('click', cancelComposerEdit);
+  bar.appendChild(label);
+  bar.appendChild(cancel);
+  wrap.insertBefore(bar, dom.composer);
+}
+
+/** 取消编辑：丢弃预填内容与编辑态 */
+function cancelComposerEdit() {
+  state.editFrom = null;
+  dom.input.value = '';
+  state.draftImages = [];
+  state.draftFiles = [];
+  autoGrow();
+  updateSendButton();
+  renderDraft();
+  syncEditBar();
 }
 
 /* ------------------------------ 附件 ------------------------------ */
@@ -3444,6 +3500,16 @@ function bindViewport() {
       apply();
     });
   };
+  // 页面切走再回来（锁屏、切 App、Safari 切标签）时，键盘相关的可视区状态可能残留：
+  // --vvy 还是旧值、app-shifted 还在，表现为整页往下移了键盘高度。这里强制重算一次。
+  const forceReset = () => {
+    lastKey = '';
+    apply();
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') setTimeout(forceReset, 120);
+  });
+  window.addEventListener('pageshow', () => setTimeout(forceReset, 120));
   applyViewport = apply;
   vv.addEventListener('resize', schedule);
   vv.addEventListener('scroll', schedule);

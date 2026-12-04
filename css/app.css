@@ -58,6 +58,8 @@ html, body {
   touch-action: pan-x pan-y;
 }
 
+/* 页面整体禁止横向滚动：大字体档位、长链接、宽列表都不该把页面拖出屏幕左右 */
+html, body { overflow-x: hidden; }
 body { overflow: hidden; }
 
 .app {
@@ -425,6 +427,8 @@ html.drawer-on .main {
 .chat {
   flex: 1;
   overflow-y: auto;
+  /* 横向不滚动：内容溢出时宁可换行，也不要让整页左右滑 */
+  overflow-x: hidden;
   /* 不再写 -webkit-overflow-scrolling: touch：iOS 13+ 它是废弃属性，
      和 position: fixed 的容器叠加时反而会掉帧、快速滑动露出白块 */
   padding: 8px 16px 16px;
@@ -478,6 +482,8 @@ html.drawer-on .main {
 
 .msg .md {
   word-break: break-word;
+  /* 大字体档位 / 长英文 / URL 一律强制换行，避免横向溢出 */
+  overflow-wrap: anywhere;
   /* 对话内容字号由设置里的「文字大小」控制 */
   font-size: calc(16px * var(--msg-scale, 1));
 }
@@ -948,6 +954,34 @@ html[data-device="desktop"] .msg-actions { display: none; }
 
 /* ------------------------------ 输入区 ------------------------------ */
 
+/* 「正在修改」提示条：输入框上方的灰色横条 */
+.edit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg-soft);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.edit-bar-cancel {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--blue);
+  font: inherit;
+  cursor: pointer;
+}
+
+.edit-bar-cancel:active { opacity: .7; }
+
 .composer-wrap {
   flex-shrink: 0;
   padding: 8px 14px calc(var(--composer-gap, 4px) + var(--safe-bottom));
@@ -1031,6 +1065,18 @@ html[data-device="desktop"] .msg-actions { display: none; }
 }
 
 .msg-timing + .msg-actions { margin-top: 2px; }
+
+/* 截断/空正文提示条 */
+.msg-note {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-soft);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
 
 .send-btn {
   width: 32px;
@@ -1397,8 +1443,9 @@ html.kb-open .chat {
 .md h2 { font-size: 19px; }
 .md h3 { font-size: 17px; }
 .md h4 { font-size: 16px; }
-.md ul, .md ol { margin: 0 0 10px; padding-left: 22px; }
-.md li { margin: 4px 0; }
+/* 列表缩进和间距用 em：跟着字号缩放，大字体档位下不会挤在一起 */
+.md ul, .md ol { margin: 0 0 .6em; padding-left: 1.4em; }
+.md li { margin: .25em 0; overflow-wrap: anywhere; }
 .md blockquote {
   margin: 0 0 10px;
   padding: 2px 0 2px 12px;

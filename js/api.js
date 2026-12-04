@@ -160,6 +160,10 @@ export async function streamMessage(opts) {
     messages: buildMessages(history),
     stream: true,
     thinking: { type: thinking ? 'enabled' : 'disabled' },
+    // 输出不设小上限：不传会用服务端的默认值，深度思考 + 联网搜索很容易把默认额度
+    // 耗光，表现为「搜完了却没有正文」或被截断。这里直接给到模型的最大输出量级。
+    // 声明联网工具时服务端可能忽略它，但普通对话仍生效，传了无害。
+    max_tokens: 384000,
   };
   if (Number.isFinite(Number(temperature))) payload.temperature = Number(temperature);
   if (systemPrompt) payload.system = systemPrompt;
