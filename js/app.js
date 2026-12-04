@@ -3219,8 +3219,26 @@ function bindSwipeDrawer() {
   if (document.documentElement.dataset.device !== 'phone') return;
 
   const root = document.documentElement;
+  const mainEl = document.querySelector('.main');
+  const scrimEl = dom.scrim;
   const DEADZONE = 14; // 横向移动超过它才开始位移，避免轻微斜滑就拖动
   const drawerWidth = () => Math.min(window.innerWidth * 0.82, 320);
+
+  // 直接写三个元素的 inline style，而不是每帧改 :root 上的 --drawer-p：
+  // 变量落在 :root 上时，每次变化都会让整份文档重新计算样式，
+  // 长会话 + 长侧栏列表在手机上就是「上下滑顺、左右拖卡」的来源。
+  const applyProgress = (p) => {
+    const w = drawerWidth();
+    dom.sidebar.style.transform = `translate3d(${(p - 1) * w}px, 0, 0)`;
+    if (scrimEl) scrimEl.style.opacity = String(p);
+    if (mainEl) mainEl.style.transform = `translate3d(${p * w}px, 0, 0)`;
+  };
+
+  const clearInline = () => {
+    dom.sidebar.style.transform = '';
+    if (scrimEl) scrimEl.style.opacity = '';
+    if (mainEl) mainEl.style.transform = '';
+  };
 
   let startX = 0;
   let startY = 0;
@@ -3241,7 +3259,7 @@ function bindSwipeDrawer() {
     if (raf) return;
     raf = requestAnimationFrame(() => {
       raf = 0;
-      root.style.setProperty('--drawer-p', String(queued));
+      applyProgress(queued);
     });
   };
 
@@ -3255,8 +3273,7 @@ function bindSwipeDrawer() {
     dragging = false;
     // 先把最后一帧的进度落地，再取消挂起的 rAF，否则过渡开始后还会跳一下
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
-    root.style.setProperty('--drawer-p', String(progress));
-    root.classList.remove('drawer-dragging');
+    applyProgress(progress);
     // toward = 朝「翻转当前状态」的方向走了多少。跨过中点（或被甩动）就翻转状态，
     // 否则回到原状态。翻转结果必须按 baseP 判断 —— 否则关闭手势会被当成“应该打开”，
     // 侧栏就再也滑不回去了。
@@ -3269,8 +3286,13 @@ function bindSwipeDrawer() {
     // 剩余距离越短动画越快：只剩一点点还要等满 0.26s 就是最明显的顿挫来源
     const remaining = Math.abs(target - progress);
     const ms = Math.min(300, Math.max(110, Math.round(remaining * 340)));
-    // 下一帧再切目标值，回弹/滑完的过渡才真正生效
-    requestAnimationFrame(() => (target ? openSidebar(ms) : closeSidebar(ms)));
+    // 下一帧一次性收尾：恢复过渡、清掉 inline、切到目标状态同帧完成，
+    // 计算值从 progress 平滑过渡到 0/1，既不会跳也不会闪。
+    requestAnimationFrame(() => {
+      root.classList.remove('drawer-dragging');
+      clearInline();
+      if (target) openSidebar(ms); else closeSidebar(ms);
+    });
   };
 
   function onMove(e) {
