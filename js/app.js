@@ -104,6 +104,7 @@ const dom = {
   btnSearch: $('btnSearch'),
   btnSettings: $('btnSettings'),
   btnScrollBottom: $('btnScrollBottom'),
+  btnKbDismiss: $('btnKbDismiss'),
   sheet: $('sheet'),
   sheetPanel: $('sheetPanel'),
   modal: $('settingsModal'),
@@ -3016,6 +3017,15 @@ function bindEvents() {
   });
 
   dom.btnScrollBottom.addEventListener('click', () => scrollToBottom(true));
+  // 键盘弹起时输入框上方左侧的 ×：强制收起键盘并把布局复位
+  if (dom.btnKbDismiss) {
+    dom.btnKbDismiss.addEventListener('click', () => {
+      dom.input.blur();
+      // 键盘收起有动画，前后各强制重算一次，确保上浮状态一定被解除
+      setTimeout(forceViewportReset, 60);
+      setTimeout(forceViewportReset, 320);
+    });
+  }
   dom.chat.addEventListener('scroll', onChatScroll, { passive: true });
 
   // 手指向下拖 = 内容向上滚 = 用户在看历史：立刻停掉自动跟随（2px 就生效，别等滑很远）
@@ -3573,6 +3583,8 @@ function blockHistoryUndo() {
 
 // 由 bindViewport 赋值；设置面板关闭等时机需要主动重新套用一次布局
 let applyViewport = () => {};
+// 由 bindViewport 赋值：强制清掉缓存重算（× 按钮、切后台回来用）
+let forceViewportReset = () => {};
 
 function bindViewport() {
   const vv = window.visualViewport;
@@ -3582,38 +3594,18 @@ function bindViewport() {
   const apply = () => {
     const root = document.documentElement;
     if (vv.height > viewportBaseline) viewportBaseline = vv.height;
-    const baseHeight = viewportBaseline || window.innerHeight;
-    const fullHeight = baseHeight + 'px';
-    const settingsOpen = !!dom.modal && !dom.modal.hidden;
-
-    // 键盘是否被呼出：优先看「有没有可编辑元素聚焦」，而不是只比可视区高度。
-    // iOS 里系统编辑菜单（撤销/重做）、切后台回来、输入法切换等场景，
-    // visualViewport 的尺寸可能不更新，只按高度差判断会把状态判错，
-    // 界面就卡在上移后的位置回不来。
-    const focusedEl = document.activeElement;
-    const editable = !!(focusedEl && (
-      /^(INPUT|TEXTAREA)$/.test(focusedEl.tagName) || focusedEl.isContentEditable));
-    if (!editable) {
-      // 没有任何输入框聚焦 → 键盘必然已收起：不管 visualViewport 报什么，都强制复位
-      const resetKey = 'reset';
-      if (resetKey === lastKey) return;
-      lastKey = resetKey;
-      root.style.setProperty('--kb', '0px');
-      root.style.setProperty('--vvh', fullHeight);
-      root.style.setProperty('--vvy', '0px');
-      root.classList.remove('kb-open');
-      root.classList.remove('app-shifted');
-      return;
-    }
-
     const kb = keyboardHeight();
-    // 兜底：聚焦的是输入框但可视区高度差很小，也算键盘弹起
-    const keyboardOpen = kb > 120 || vv.height < viewportBaseline - 60;
+    // 兜底：个别 iOS PWA 里可视区变化幅度可能很小，输入框聚焦且高度明显变矮也算键盘弹起
+    const chatInputFocused = document.activeElement === dom.input;
+    const keyboardOpen = kb > 120 || (chatInputFocused && vv.height < viewportBaseline - 60);
+    const settingsOpen = !!dom.modal && !dom.modal.hidden;
+    const baseHeight = viewportBaseline || window.innerHeight;
     // 页面滚动时 visualViewport 的 scroll 也会触发。值没变就没必要重写样式：
     // 改 --vvh/--vvy 会让整个固定布局重排，快速上滑时会掉帧并露出白块。
     const key = [kb, keyboardOpen, settingsOpen, vv.height, vv.offsetTop, baseHeight].join('|');
     if (key === lastKey) return;
     lastKey = key;
+    const fullHeight = baseHeight + 'px';
 
     // 设置面板打开时不让整页上移避让键盘：.app 保持原位，只把键盘高度交给弹层（--kb），
     // 由弹层自己收缩让输入框留在键盘上方。否则 .app 收缩并底部对齐会把 API Key 等输入框顶出可视区。
@@ -3627,9 +3619,7 @@ function bindViewport() {
       return;
     }
 
-    // 键盘弹起时让整个应用跟随可视区域收缩，并用 offsetTop 抵消页面整体上移。
-    // 注意：这里刻意保持原样（无条件按 visualViewport 写），布局行为不要动——
-    // 检测方式的改进只发生在上面（聚焦判断、复位、focusin/focusout 重算）。
+    // 键盘弹起时让整个应用跟随可视区域收缩，并用 offsetTop 抵消页面整体上移
     root.style.setProperty('--vvh', vv.height + 'px');
     root.style.setProperty('--vvy', vv.offsetTop + 'px');
     // 只有真的发生整体上移才给 .app 加 transform：平时不加，避免整个应用变合成层，
@@ -3662,10 +3652,7 @@ function bindViewport() {
     if (document.visibilityState === 'visible') setTimeout(forceReset, 120);
   });
   window.addEventListener('pageshow', () => setTimeout(forceReset, 120));
-  // 聚焦/失焦时系统键盘有几百毫秒的动画，等动画结束再重算一次，
-  // 这样即使 visualViewport 的尺寸事件没来，也能拿到正确的键盘状态
-  document.addEventListener('focusin', () => setTimeout(forceReset, 200));
-  document.addEventListener('focusout', () => setTimeout(forceReset, 200));
+  forceViewportReset = forceReset;
   applyViewport = apply;
   vv.addEventListener('resize', schedule);
   vv.addEventListener('scroll', schedule);

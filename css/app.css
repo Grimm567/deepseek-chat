@@ -954,6 +954,28 @@ html[data-device="desktop"] .msg-actions { display: none; }
 /* ------------------------------ 输入区 ------------------------------ */
 
 /* 「正在修改」提示条：输入框上方的灰色横条 */
+/* 键盘弹起时，输入框上方左侧的「收起键盘并复位」按钮 */
+.kb-dismiss {
+  display: none;
+  position: absolute;
+  left: 14px;
+  bottom: 100%;
+  margin-bottom: 8px;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 18px;
+  line-height: 1;
+  z-index: 3;
+  cursor: pointer;
+}
+
+html.kb-open .kb-dismiss { display: grid; }
+
 .edit-bar {
   display: flex;
   align-items: center;
