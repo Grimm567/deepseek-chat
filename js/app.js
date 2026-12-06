@@ -104,6 +104,7 @@ const dom = {
   btnSearch: $('btnSearch'),
   btnSettings: $('btnSettings'),
   btnScrollBottom: $('btnScrollBottom'),
+  btnKbDismiss: $('btnKbDismiss'),
   sheet: $('sheet'),
   sheetPanel: $('sheetPanel'),
   modal: $('settingsModal'),
@@ -3030,6 +3031,15 @@ function bindEvents() {
   });
 
   dom.btnScrollBottom.addEventListener('click', () => scrollToBottom(true));
+  // 键盘弹起时输入框上方左侧的 ×：强制收起键盘并把布局复位
+  if (dom.btnKbDismiss) {
+    dom.btnKbDismiss.addEventListener('click', () => {
+      dom.input.blur();
+      // 键盘收起有动画，前后各强制重算一次，确保上浮状态一定被解除
+      setTimeout(forceViewportReset, 60);
+      setTimeout(forceViewportReset, 320);
+    });
+  }
   dom.chat.addEventListener('scroll', onChatScroll, { passive: true });
 
   // 手指向下拖 = 内容向上滚 = 用户在看历史：立刻停掉自动跟随（2px 就生效，别等滑很远）
@@ -3576,6 +3586,8 @@ function lockPageZoom() {
 
 // 由 bindViewport 赋值；设置面板关闭等时机需要主动重新套用一次布局
 let applyViewport = () => {};
+// 由 bindViewport 赋值：清掉缓存强制重算（× 按钮、切后台回来用）
+let forceViewportReset = () => {};
 
 function bindViewport() {
   const vv = window.visualViewport;
@@ -3639,6 +3651,7 @@ function bindViewport() {
     if (document.visibilityState === 'visible') setTimeout(forceReset, 120);
   });
   window.addEventListener('pageshow', () => setTimeout(forceReset, 120));
+  forceViewportReset = forceReset;
   applyViewport = apply;
   vv.addEventListener('resize', schedule);
   vv.addEventListener('scroll', schedule);
