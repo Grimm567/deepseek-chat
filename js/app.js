@@ -3627,19 +3627,18 @@ function bindViewport() {
       return;
     }
 
-    // 只有确认键盘弹起时才让 .app 收缩：聚焦但键盘没弹（或还停在旧的小高度）时
-    // 用 vv.height 会把应用缩到半截，输入框就浮到屏幕中间去了。
-    // 另给 300px 下限，防止拿到异常小的可视区高度。
-    const vvh = keyboardOpen ? Math.max(300, vv.height) : baseHeight;
-    root.style.setProperty('--vvh', vvh + 'px');
-    root.style.setProperty('--vvy', keyboardOpen ? vv.offsetTop + 'px' : '0px');
+    // 键盘弹起时让整个应用跟随可视区域收缩，并用 offsetTop 抵消页面整体上移。
+    // 注意：这里刻意保持原样（无条件按 visualViewport 写），布局行为不要动——
+    // 检测方式的改进只发生在上面（聚焦判断、复位、focusin/focusout 重算）。
+    root.style.setProperty('--vvh', vv.height + 'px');
+    root.style.setProperty('--vvy', vv.offsetTop + 'px');
     // 只有真的发生整体上移才给 .app 加 transform：平时不加，避免整个应用变合成层，
     // 否则 iOS 里在输入框长按选字会明显卡顿。
     // 输入聚焦时也不加：键盘弹起正好是「正在输入」的时刻，此时 .app 一旦变合成层，
     // 手机端任何输入框都会卡到没法打字。只靠 --vvh 收缩保证输入框留在键盘上方。
     const editing = !!(document.activeElement &&
       /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName));
-    root.classList.toggle('app-shifted', keyboardOpen && vv.offsetTop > 0 && !editing);
+    root.classList.toggle('app-shifted', vv.offsetTop > 0 && !editing);
     root.classList.toggle('kb-open', keyboardOpen);
     // 这里刻意不滚到底：点输入框只是要打字，不该把正在看的上下文顶走。
     // 真正需要「到底」的时机是发送消息（renderAll）和生成结束，那些地方各自会滚。
