@@ -351,22 +351,22 @@ html.app-shifted .app { transform: translateY(var(--vvy, 0px)); }
 
 .scrim.open { opacity: 1; pointer-events: auto; }
 
-/* 手指拖动期间必须关掉过渡，否则位移会滞后于手指 */
-html.drawer-dragging .sidebar,
-html.drawer-dragging .scrim,
-html.drawer-dragging .main { transition: none; }
+/* 手指拖动期间必须关掉过渡，否则位移会滞后于手指（抽屉只在手机端存在） */
+html[data-device="phone"].drawer-dragging .sidebar,
+html[data-device="phone"].drawer-dragging .scrim,
+html[data-device="phone"].drawer-dragging .main { transition: none; }
 
 /* 从「已打开」状态往回拖时，.sidebar.open 的 translateX(0) 会压住变量公式，
    这里用更高特异性把它还原成跟手位移 */
-html.drawer-dragging .sidebar {
+html[data-device="phone"].drawer-dragging .sidebar {
   transform: translateX(calc((var(--drawer-p, 0) - 1) * 100%));
 }
 
 /* 拖动/打开期间：提前提升合成层，并用 contain 限制重绘范围。
    长会话里 .main 有几千个节点，不提前提层的话每帧都在整块重新栅格化，
    手机端表现就是「上下滑很顺、左右拖抽屉巨卡」。 */
-html.drawer-on .main,
-html.drawer-on .sidebar {
+html[data-device="phone"].drawer-on .main,
+html[data-device="phone"].drawer-on .sidebar {
   will-change: transform;
   contain: paint;
 }
@@ -383,10 +383,9 @@ html.drawer-on .sidebar {
   transition: transform var(--drawer-ms, .26s) cubic-bezier(.32, .72, 0, 1);
 }
 
-/* 抽屉跟手只在真正拉抽屉时给 .main 加 transform。
-   常驻 transform 会让 .main 变成合成层，iOS 在合成层里绘制文本选区会出问题：
-   框选框不可见、滚动时闪烁、停下才出现。 */
-html.drawer-on .main {
+/* 抽屉跟手只在真正拉抽屉时给 .main 加 transform，而且只在手机端生效：
+   桌面端如果残留了 drawer-on 类（比如窗口宽窄来回切），主区会被整体推到右边。 */
+html[data-device="phone"].drawer-on .main {
   transform: translateX(calc(var(--drawer-p, 0) * min(82vw, 320px)));
 }
 

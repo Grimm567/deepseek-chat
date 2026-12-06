@@ -272,6 +272,7 @@ function detectDevice() {
 
 /** 把设备信息写到 <html> 的 data 属性上，CSS 和 JS 都能直接用 */
 function applyDeviceClass() {
+  const wasPhone = document.documentElement.dataset.device === 'phone';
   Object.assign(device, detectDevice());
   const root = document.documentElement;
   root.dataset.device = device.phone ? 'phone' : 'desktop';
@@ -280,6 +281,15 @@ function applyDeviceClass() {
   else delete root.dataset.platform;
   if (device.standalone) root.dataset.standalone = 'true';
   else delete root.dataset.standalone;
+
+  // 从手机布局切回桌面时清掉抽屉状态：否则 drawer-on / --drawer-p 会残留，
+  // .main 带着「抽屉打开」的位移，桌面主区就整体跑到右边去了
+  if (!device.phone && wasPhone) {
+    root.classList.remove('drawer-on', 'drawer-dragging');
+    root.style.setProperty('--drawer-p', '0');
+    if (dom.sidebar) dom.sidebar.classList.remove('open');
+    if (dom.scrim) dom.scrim.classList.remove('open');
+  }
 }
 
 function bindDeviceWatchers() {
