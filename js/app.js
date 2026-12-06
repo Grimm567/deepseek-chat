@@ -3550,6 +3550,17 @@ function lockPageZoom() {
   // 快速上滑时掉帧、露出白块，代价远大于收益。手势事件 + CSS touch-action 已经够了。
 }
 
+/* iOS 输入框的「撤销/重做」菜单来自系统编辑菜单，网页层隐藏不掉（要原生壳才行），
+   但可以拦下撤销/重做这个动作本身：菜单弹出来点了也不会改动输入内容。
+   代价是输入框里正常的撤销能力也没了——这是这个需求的必然取舍。 */
+function blockHistoryUndo() {
+  document.addEventListener('beforeinput', (e) => {
+    if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
+      e.preventDefault();
+    }
+  }, true);
+}
+
 // 由 bindViewport 赋值；设置面板关闭等时机需要主动重新套用一次布局
 let applyViewport = () => {};
 
@@ -3707,6 +3718,7 @@ async function init() {
   applyCustomSyntax();
   applyFollowState();
   lockPageZoom();
+  blockHistoryUndo();
   bindDeviceWatchers();
   bindEvents();
   bindSwipeDrawer();
