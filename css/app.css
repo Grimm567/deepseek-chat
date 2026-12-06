@@ -1370,6 +1370,13 @@ html.kb-open .chat {
   color: var(--text-3);
 }
 
+/* 设置面板底部的版本号：用来核对手机端跑的是不是最新代码 */
+.hint.app-version {
+  margin: 14px 0 4px;
+  text-align: center;
+  color: var(--text-3);
+}
+
 .hint code {
   background: var(--bg-soft);
   padding: 1px 4px;
