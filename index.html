@@ -253,6 +253,31 @@
         <p class="hint">一轮回答结束时是否强制回到最新位置（即使中途你翻到了上面）。</p>
 
         <div class="group">
+          <div class="group-title">消息同步（GitHub 私有仓库）</div>
+          <label class="field">
+            <span>Token</span>
+            <input id="setSyncToken" type="password" placeholder="ghp_… 或 github_pat_…" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>仓库</span>
+            <input id="setSyncRepo" type="text" placeholder="用户名/仓库名" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>文件路径</span>
+            <input id="setSyncPath" type="text" placeholder="sync.json" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>加密密码（建议填写）</span>
+            <input id="setSyncPass" type="password" placeholder="留空则不加密" autocomplete="off">
+          </label>
+          <div class="group-row">
+            <button class="ghost-btn" id="btnSyncPush">上传到仓库</button>
+            <button class="ghost-btn" id="btnSyncPull">从仓库拉取</button>
+          </div>
+          <p class="hint">Token 只需该仓库的 Contents 读写权限。填写密码后数据在本地加密，仓库里只有密文；两台设备要用同一个密码。</p>
+        </div>
+
+        <div class="group">
           <div class="group-title">数据</div>
           <div class="group-row">
             <button class="ghost-btn" id="btnExport">导出全部</button>

@@ -1,5 +1,5 @@
 // 离线缓存：静态外壳 network-first，断网时回退缓存；API 请求完全不碰
-const VERSION = 'ds-chat-v3';
+const VERSION = 'ds-chat-v4';
 const SHELL = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const SHELL = [
   './js/db.js',
   './js/markdown.js',
   './js/backup.js',
+  './js/sync.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
