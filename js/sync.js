@@ -98,42 +98,78 @@ function ghError(res, action) {
   return new SyncError(`${action}失败：HTTP ${res.status}`, res.status);
 }
 
+async function ghJson(path, token, init) {
+  const res = await ghFetch(path, token, init);
+  if (!res.ok) throw ghError(res, `请求 ${path.split('/').pop()}`);
+  return res.json();
+}
+
 /* ------------------------------ 上传 ------------------------------ */
+
+const HEADERS_JSON = (token) => ({
+  Authorization: `Bearer ${token}`,
+  Accept: 'application/vnd.github+json',
+  'X-GitHub-Api-Version': '2022-11-28',
+  'Content-Type': 'application/json',
+});
 
 export async function pushSync({ token, repo, path, password, sessions }) {
   if (!token) throw new SyncError('还没有填写 Token');
   if (!repo) throw new SyncError('还没有填写仓库名称');
   const file = path || 'sync.json';
+  const branch = 'main';
 
   const plain = JSON.stringify({ v: 1, exportedAt: Date.now(), sessions });
   const payload = password ? await encryptText(plain, password) : { v: 1, encrypted: false, data: plain };
-  const content = bytesToB64(textEncoder.encode(JSON.stringify(payload)));
+  const contentB64 = bytesToB64(textEncoder.encode(JSON.stringify(payload)));
 
-  // 已存在就带 sha 覆盖，否则新建
-  let sha = null;
-  const getRes = await ghFetch(`/repos/${repo}/contents/${encodeURIComponent(file)}`, token);
-  if (getRes.ok) {
-    const info = await getRes.json();
-    sha = info.sha;
-  } else if (getRes.status !== 404) {
-    throw ghError(getRes, '读取现有文件');
+  const api = (p, init) => ghJson(p, token, Object.assign({ headers: HEADERS_JSON(token) }, init || {}));
+
+  // GitHub 的 contents API 对超过 1MB 的文件不支持（会写不进/报错），
+  // 数据带图片很容易超限，所以改走 Git Data API：blob -> tree -> commit -> 移动分支。
+  const blob = await api(`/repos/${repo}/git/blobs`, {
+    method: 'POST',
+    body: JSON.stringify({ content: contentB64, encoding: 'base64' }),
+  });
+
+  // 空仓库还没有分支时是 404
+  let headSha = null;
+  let baseTree = null;
+  try {
+    const ref = await api(`/repos/${repo}/git/ref/heads/${branch}`);
+    headSha = ref.object.sha;
+    const commit = await api(`/repos/${repo}/git/commits/${headSha}`);
+    baseTree = commit.tree.sha;
+  } catch (err) {
+    if (err.status !== 404) throw err;
   }
 
-  const putRes = await ghFetch(`/repos/${repo}/contents/${encodeURIComponent(file)}`, token, {
-    method: 'PUT',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(Object.assign(
-      { message: `sync ${new Date().toISOString()}`, content },
-      sha ? { sha } : {}
-    )),
+  const treeBody = { tree: [{ path: file, mode: '100644', type: 'blob', sha: blob.sha }] };
+  if (baseTree) treeBody.base_tree = baseTree;
+  const tree = await api(`/repos/${repo}/git/trees`, { method: 'POST', body: JSON.stringify(treeBody) });
+
+  const commit = await api(`/repos/${repo}/git/commits`, {
+    method: 'POST',
+    body: JSON.stringify({
+      message: `sync ${new Date().toISOString()}`,
+      tree: tree.sha,
+      parents: headSha ? [headSha] : [],
+    }),
   });
-  if (!putRes.ok) throw ghError(putRes, '上传');
-  return { sessions: sessions.length, encrypted: !!password };
+
+  if (headSha) {
+    await api(`/repos/${repo}/git/refs/heads/${branch}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ sha: commit.sha }),
+    });
+  } else {
+    await api(`/repos/${repo}/git/refs`, {
+      method: 'POST',
+      body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: commit.sha }),
+    });
+  }
+
+  return { sessions: sessions.length, encrypted: !!password, bytes: contentB64.length };
 }
 
 /* ------------------------------ 拉取 ------------------------------ */
@@ -142,14 +178,19 @@ export async function pullSync({ token, repo, path, password }) {
   if (!token) throw new SyncError('还没有填写 Token');
   if (!repo) throw new SyncError('还没有填写仓库名称');
   const file = path || 'sync.json';
+  const branch = 'main';
 
-  const res = await ghFetch(`/repos/${repo}/contents/${encodeURIComponent(file)}`, token);
-  if (!res.ok) throw ghError(res, '拉取');
+  // 同样走 Git Data API：contents API 对 >1MB 的文件拿不到内容
+  const ref = await ghJson(`/repos/${repo}/git/ref/heads/${branch}`, token);
+  const commit = await ghJson(`/repos/${repo}/git/commits/${ref.object.sha}`, token);
+  const tree = await ghJson(`/repos/${repo}/git/trees/${commit.tree.sha}?recursive=1`, token);
+  const entry = Array.isArray(tree.tree) ? tree.tree.find((t) => t.path === file) : null;
+  if (!entry) throw new SyncError(`仓库里没有找到 ${file}`);
 
-  const info = await res.json();
+  const blob = await ghJson(`/repos/${repo}/git/blobs/${entry.sha}`, token);
   let payload;
   try {
-    payload = JSON.parse(textDecoder.decode(b64ToBytes(info.content)));
+    payload = JSON.parse(textDecoder.decode(b64ToBytes(blob.content)));
   } catch {
     throw new SyncError('仓库里的文件不是有效的同步数据');
   }
