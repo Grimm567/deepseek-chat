@@ -104,7 +104,6 @@ const dom = {
   btnSearch: $('btnSearch'),
   btnSettings: $('btnSettings'),
   btnScrollBottom: $('btnScrollBottom'),
-  btnKbDismiss: $('btnKbDismiss'),
   sheet: $('sheet'),
   sheetPanel: $('sheetPanel'),
   modal: $('settingsModal'),
@@ -273,7 +272,6 @@ function detectDevice() {
 
 /** 把设备信息写到 <html> 的 data 属性上，CSS 和 JS 都能直接用 */
 function applyDeviceClass() {
-  const wasPhone = document.documentElement.dataset.device === 'phone';
   Object.assign(device, detectDevice());
   const root = document.documentElement;
   root.dataset.device = device.phone ? 'phone' : 'desktop';
@@ -282,15 +280,6 @@ function applyDeviceClass() {
   else delete root.dataset.platform;
   if (device.standalone) root.dataset.standalone = 'true';
   else delete root.dataset.standalone;
-
-  // 从手机布局切回桌面时清掉抽屉状态：否则 drawer-on / --drawer-p 会残留，
-  // .main 带着「抽屉打开」的位移，桌面主区就整体跑到右边去了
-  if (!device.phone && wasPhone) {
-    root.classList.remove('drawer-on', 'drawer-dragging');
-    root.style.setProperty('--drawer-p', '0');
-    if (dom.sidebar) dom.sidebar.classList.remove('open');
-    if (dom.scrim) dom.scrim.classList.remove('open');
-  }
 }
 
 function bindDeviceWatchers() {
@@ -3017,15 +3006,6 @@ function bindEvents() {
   });
 
   dom.btnScrollBottom.addEventListener('click', () => scrollToBottom(true));
-  // 键盘弹起时输入框上方左侧的 ×：强制收起键盘并把布局复位
-  if (dom.btnKbDismiss) {
-    dom.btnKbDismiss.addEventListener('click', () => {
-      dom.input.blur();
-      // 键盘收起有动画，前后各强制重算一次，确保上浮状态一定被解除
-      setTimeout(forceViewportReset, 60);
-      setTimeout(forceViewportReset, 320);
-    });
-  }
   dom.chat.addEventListener('scroll', onChatScroll, { passive: true });
 
   // 手指向下拖 = 内容向上滚 = 用户在看历史：立刻停掉自动跟随（2px 就生效，别等滑很远）
@@ -3570,21 +3550,8 @@ function lockPageZoom() {
   // 快速上滑时掉帧、露出白块，代价远大于收益。手势事件 + CSS touch-action 已经够了。
 }
 
-/* iOS 输入框的「撤销/重做」菜单来自系统编辑菜单，网页层隐藏不掉（要原生壳才行），
-   但可以拦下撤销/重做这个动作本身：菜单弹出来点了也不会改动输入内容。
-   代价是输入框里正常的撤销能力也没了——这是这个需求的必然取舍。 */
-function blockHistoryUndo() {
-  document.addEventListener('beforeinput', (e) => {
-    if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
-      e.preventDefault();
-    }
-  }, true);
-}
-
 // 由 bindViewport 赋值；设置面板关闭等时机需要主动重新套用一次布局
 let applyViewport = () => {};
-// 由 bindViewport 赋值：强制清掉缓存重算（× 按钮、切后台回来用）
-let forceViewportReset = () => {};
 
 function bindViewport() {
   const vv = window.visualViewport;
@@ -3652,7 +3619,6 @@ function bindViewport() {
     if (document.visibilityState === 'visible') setTimeout(forceReset, 120);
   });
   window.addEventListener('pageshow', () => setTimeout(forceReset, 120));
-  forceViewportReset = forceReset;
   applyViewport = apply;
   vv.addEventListener('resize', schedule);
   vv.addEventListener('scroll', schedule);
@@ -3741,7 +3707,6 @@ async function init() {
   applyCustomSyntax();
   applyFollowState();
   lockPageZoom();
-  blockHistoryUndo();
   bindDeviceWatchers();
   bindEvents();
   bindSwipeDrawer();

@@ -1,5 +1,5 @@
 // 离线缓存：静态外壳 network-first，断网时回退缓存；API 请求完全不碰
-const VERSION = 'ds-chat-v5';
+const VERSION = 'ds-chat-v4';
 const SHELL = [
   './',
   './index.html',
@@ -20,9 +20,7 @@ const SHELL = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(VERSION)
-      // cache: 'reload' 让每个文件都绕过 HTTP 缓存重新下载，
-      // 否则新 SW 安装时可能把浏览器缓存里的旧 JS 又存进来
-      .then((cache) => cache.addAll(SHELL.map((url) => new Request(url, { cache: 'reload' }))))
+      .then((cache) => cache.addAll(SHELL))
       .then(() => self.skipWaiting())
       .catch(() => self.skipWaiting())
   );
