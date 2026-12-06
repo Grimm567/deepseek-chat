@@ -100,7 +100,18 @@ function ghError(res, action) {
 
 async function ghJson(path, token, init) {
   const res = await ghFetch(path, token, init);
-  if (!res.ok) throw ghError(res, `请求 ${path.split('/').pop()}`);
+  if (!res.ok) {
+    // 把 GitHub 返回的具体原因带出来，便于定位（例如 "Update is not a fast forward"）
+    let detail = '';
+    try {
+      const body = await res.json();
+      detail = (body && body.message) || '';
+    } catch { /* 非 JSON 响应 */ }
+    throw new SyncError(
+      `请求 ${path.split('/').pop()} 失败：HTTP ${res.status}${detail ? '（' + detail + '）' : ''}`,
+      res.status
+    );
+  }
   return res.json();
 }
 
@@ -160,7 +171,9 @@ export async function pushSync({ token, repo, path, password, sessions }) {
   if (headSha) {
     await api(`/repos/${repo}/git/refs/heads/${branch}`, {
       method: 'PATCH',
-      body: JSON.stringify({ sha: commit.sha }),
+      // force：两台设备时间错开上传时，新的提交不一定是当前 head 的快进，
+      // 不加这个会 422（Update is not a fast forward）。同步文件以最后一次上传为准。
+      body: JSON.stringify({ sha: commit.sha, force: true }),
     });
   } else {
     await api(`/repos/${repo}/git/refs`, {
