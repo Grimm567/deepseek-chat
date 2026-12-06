@@ -17,12 +17,14 @@ class SyncError extends Error {
 
 function bytesToB64(bytes) {
   const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  let out = '';
   const chunk = 0x8000;
+  const parts = [];
+  // 用 parts.join 一次性拼：逐块 "+=" 在大数据下是 O(n²) 复制，
+  // 浏览器里会卡死甚至抛错，产出空串（表现为上传成功但解密失败）
   for (let i = 0; i < arr.length; i += chunk) {
-    out += String.fromCharCode.apply(null, arr.subarray(i, Math.min(i + chunk, arr.length)));
+    parts.push(String.fromCharCode.apply(null, arr.subarray(i, Math.min(i + chunk, arr.length))));
   }
-  return btoa(out);
+  return btoa(parts.join(''));
 }
 
 function b64ToBytes(b64) {
@@ -54,13 +56,15 @@ async function encryptText(plain, password) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveKey(password, salt);
   const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, textEncoder.encode(plain));
+  const data = bytesToB64(cipher);
+  if (!data) throw new SyncError('加密失败：密文为空（数据可能过大，可先导出备份再清理会话）');
   return {
     v: 1,
     encrypted: true,
     alg: 'AES-GCM-PBKDF2',
     salt: bytesToB64(salt),
     iv: bytesToB64(iv),
-    data: bytesToB64(cipher),
+    data,
   };
 }
 
