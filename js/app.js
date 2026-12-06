@@ -3590,8 +3590,12 @@ function bindViewport() {
     root.style.setProperty('--vvh', vv.height + 'px');
     root.style.setProperty('--vvy', vv.offsetTop + 'px');
     // 只有真的发生整体上移才给 .app 加 transform：平时不加，避免整个应用变合成层，
-    // 否则 iOS 里在输入框长按选字会明显卡顿
-    root.classList.toggle('app-shifted', vv.offsetTop > 0);
+    // 否则 iOS 里在输入框长按选字会明显卡顿。
+    // 输入聚焦时也不加：键盘弹起正好是「正在输入」的时刻，此时 .app 一旦变合成层，
+    // 手机端任何输入框都会卡到没法打字。只靠 --vvh 收缩保证输入框留在键盘上方。
+    const editing = !!(document.activeElement &&
+      /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName));
+    root.classList.toggle('app-shifted', vv.offsetTop > 0 && !editing);
     root.classList.toggle('kb-open', keyboardOpen);
     // 这里刻意不滚到底：点输入框只是要打字，不该把正在看的上下文顶走。
     // 真正需要「到底」的时机是发送消息（renderAll）和生成结束，那些地方各自会滚。
