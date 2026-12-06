@@ -2,6 +2,7 @@ import { renderMarkdown, renderBlocks, setBoldLimit, setCustomSyntax } from './m
 import { streamMessage, verifyKey, ApiError, DEFAULT_BASE_URL, DEFAULT_MODEL } from './api.js';
 import * as db from './db.js';
 import { exportArchive, importArchive } from './backup.js';
+import { pushSync, pullSync, mergeSessions } from './sync.js';
 
 /* ------------------------------ 设置 ------------------------------ */
 
@@ -24,6 +25,11 @@ const DEFAULTS = {
   // 自定义语法总开关：关掉后 {档位|颜色:文字} 与 4 星以上档位都不渲染，提示词也不带这段
   customSyntax: true,
   msgScale: 1,
+  // 消息同步（GitHub 私有仓库）
+  syncToken: '',
+  syncRepo: '',
+  syncPath: 'sync.json',
+  syncPass: '',
 };
 
 function loadSettings() {
@@ -2625,6 +2631,16 @@ function openSettings() {
     }
     const customSyntaxInput = document.getElementById('setCustomSyntax');
     if (customSyntaxInput) customSyntaxInput.checked = state.settings.customSyntax !== false;
+
+    // 同步配置回填（Token/密码在这里以明文显示，属于本机存储）
+    const syncToken = document.getElementById('setSyncToken');
+    if (syncToken) syncToken.value = state.settings.syncToken || '';
+    const syncRepo = document.getElementById('setSyncRepo');
+    if (syncRepo) syncRepo.value = state.settings.syncRepo || '';
+    const syncPath = document.getElementById('setSyncPath');
+    if (syncPath) syncPath.value = state.settings.syncPath || 'sync.json';
+    const syncPass = document.getElementById('setSyncPass');
+    if (syncPass) syncPass.value = state.settings.syncPass || '';
   } catch (err) {
     console.error('填充设置失败', err);
   }
@@ -2666,6 +2682,10 @@ async function saveSettingsFromForm() {
     msgScale: Number($('setMsgScale').value),
     boldLimit: Number($('setBoldValue').value),
     customSyntax: $('setCustomSyntax').checked,
+    syncToken: $('setSyncToken').value.trim(),
+    syncRepo: $('setSyncRepo').value.trim(),
+    syncPath: $('setSyncPath').value.trim() || 'sync.json',
+    syncPass: $('setSyncPass').value,
   });
   saveSettings();
   applyTheme();
@@ -2717,8 +2737,69 @@ async function doExport() {
   }
 }
 
-async function doImport(file) {
+/** 读取设置面板里的同步配置（按钮直接读表单，避免未保存时用旧值） */
+function syncConfig() {
+  const value = (id, fallback) => {
+    const node = document.getElementById(id);
+    return node ? (node.value || '').trim() || fallback : fallback;
+  };
+  const password = document.getElementById('setSyncPass');
+  return {
+    token: value('setSyncToken', ''),
+    repo: value('setSyncRepo', ''),
+    path: value('setSyncPath', 'sync.json'),
+    password: password ? password.value : '',
+  };
+}
+
+/** 把同步配置写回设置，下次打开设置面板还在 */
+function rememberSyncConfig(cfg) {
+  state.settings.syncToken = cfg.token;
+  state.settings.syncRepo = cfg.repo;
+  state.settings.syncPath = cfg.path;
+  state.settings.syncPass = cfg.password;
+  saveSettings();
+}
+
+async function doSyncPush() {
+  const cfg = syncConfig();
+  if (!cfg.token || !cfg.repo) {
+    toast('先填写 Token 和仓库名');
+    return;
+  }
+  rememberSyncConfig(cfg);
   try {
+    toast('正在上传…');
+    const result = await pushSync(Object.assign({ sessions: state.sessions }, cfg));
+    toast(`已上传 ${result.sessions} 个会话${result.encrypted ? '（已加密）' : '（未加密）'}`, 4000);
+  } catch (err) {
+    toast('上传失败：' + (err.message || err), 6000);
+  }
+}
+
+async function doSyncPull() {
+  const cfg = syncConfig();
+  if (!cfg.token || !cfg.repo) {
+    toast('先填写 Token 和仓库名');
+    return;
+  }
+  rememberSyncConfig(cfg);
+  try {
+    toast('正在拉取…');
+    const remote = await pullSync(cfg);
+    const merged = mergeSessions(state.sessions, remote.sessions);
+    state.sessions = merged.sessions;
+    for (const session of merged.sessions) await db.putSession(session).catch(() => {});
+    // 拉取可能带进新会话：回到列表顶部
+    state.currentId = null;
+    renderAll();
+    toast(`拉取完成：新增 ${merged.added}，更新 ${merged.updated}，共 ${merged.sessions.length} 个会话`, 4500);
+  } catch (err) {
+    toast('拉取失败：' + (err.message || err), 6000);
+  }
+}
+
+async function doImport(file) {  try {
     toast('正在解析…');
     const imported = await importArchive(file);
     // 兜底：老数据里可能缺少 parentId（会被当成同一父节点下的分支），这里补成线性链
@@ -2901,6 +2982,8 @@ function bindEvents() {
   $('btnSaveSettings').addEventListener('click', saveSettingsFromForm);
   $('btnExport').addEventListener('click', doExport);
   $('btnImport').addEventListener('click', () => dom.archiveInput.click());
+  $('btnSyncPush').addEventListener('click', doSyncPush);
+  $('btnSyncPull').addEventListener('click', doSyncPull);
   $('btnClear').addEventListener('click', async () => {
     if (!window.confirm('清空全部对话？此操作不可恢复。')) return;
     await db.clearSessions().catch(() => {});
