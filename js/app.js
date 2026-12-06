@@ -1044,8 +1044,11 @@ function focusEditor() {
 }
 
 function autoGrowEditor(ta) {
-  ta.style.height = 'auto';
-  ta.style.height = Math.min(ta.scrollHeight, 240) + 'px';
+  // 和主输入框同理：不重置高度直接读，值没变就不写，避免每次按键强制整页布局
+  const needed = Math.min(ta.scrollHeight, 240);
+  if (ta.__lastH === needed) return;
+  ta.__lastH = needed;
+  ta.style.height = needed + 'px';
 }
 
 /** 就地编辑节点：消息位置变成一个带边框的编辑框 */
@@ -1747,9 +1750,30 @@ function updateSendButton() {
   dom.btnStop.hidden = !busy;
 }
 
+// 输入框自动长高：每次按键都「先重置高度再读 scrollHeight」会强制整页同步布局，
+// 长会话下就是「打字卡顿」的主要来源。这里改成：不重置高度直接读，值没变就不写，
+// 并用 rAF 合并连续按键。
+let growQueued = false;
+let lastInputHeight = 0;
 function autoGrow() {
-  dom.input.style.height = 'auto';
-  dom.input.style.height = Math.min(dom.input.scrollHeight, 140) + 'px';
+  if (growQueued) return;
+  growQueued = true;
+  requestAnimationFrame(() => {
+    growQueued = false;
+    const ta = dom.input;
+    if (!ta) return;
+    const needed = Math.min(ta.scrollHeight, 140);
+    if (needed === lastInputHeight) return;
+    lastInputHeight = needed;
+    ta.style.height = needed + 'px';
+  });
+}
+
+/** 发送后清空输入框时把高度同步回落（不等下一帧，避免闪一下） */
+function resetInputHeight() {
+  growQueued = false;
+  lastInputHeight = 0;
+  dom.input.style.height = '';
 }
 
 // 自动跟随状态：用户主动上滑看历史就立刻停止，滑回底部恢复。
@@ -1835,7 +1859,7 @@ async function send() {
   state.draftImages = [];
   state.draftFiles = [];
   dom.input.value = '';
-  autoGrow();
+  resetInputHeight();
   inputTrackValue = '';
   inputTrackAt = performance.now();
   // 同步清空输入框上方的附件栏，否则缩略图/文件方块会残留
@@ -2310,7 +2334,7 @@ function cancelComposerEdit() {
   dom.input.value = '';
   state.draftImages = [];
   state.draftFiles = [];
-  autoGrow();
+  resetInputHeight();
   updateSendButton();
   renderDraft();
   syncEditBar();
@@ -3747,11 +3771,17 @@ async function init() {
 
   bindUpdateCheck();
 
-  // 「回到底部」按钮按输入框的实际高度定位，输入框变高/键盘弹起时自动跟着走
+  // 「回到底部」按钮按输入框的实际高度定位，输入框变高/键盘弹起时自动跟着走。
+  // 高度没变就别写 --composer-h：变量在 :root 上，每次写都会让全文档重算样式，
+  // 长会话打字时这属于白白增加的每键开销。
   const composerWrap = dom.composer && dom.composer.closest ? dom.composer.closest('.composer-wrap') : null;
   if (composerWrap) {
+    let lastComposerH = -1;
     const syncComposerHeight = () => {
-      document.documentElement.style.setProperty('--composer-h', composerWrap.offsetHeight + 'px');
+      const h = composerWrap.offsetHeight;
+      if (h === lastComposerH) return;
+      lastComposerH = h;
+      document.documentElement.style.setProperty('--composer-h', h + 'px');
     };
     syncComposerHeight();
     if ('ResizeObserver' in window) {
