@@ -982,23 +982,19 @@ html[data-device="desktop"] .msg-actions { display: none; }
 
 .edit-bar-cancel:active { opacity: .7; }
 
-/* 键盘弹起时，输入框上方左侧的「收起键盘并复位」按钮 */
+/* 键盘弹起时显示在顶栏、设置按钮左边的「收起键盘并复位」按钮 */
 .kb-dismiss {
   display: none;
-  position: absolute;
-  left: 14px;
-  bottom: 100%;
-  margin-bottom: 8px;
-  width: 30px;
-  height: 30px;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
   place-items: center;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 50%;
-  background: var(--panel);
+  background: var(--bg-soft);
   color: var(--text-2);
-  font-size: 18px;
+  font-size: 20px;
   line-height: 1;
-  z-index: 3;
   cursor: pointer;
 }
 
