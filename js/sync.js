@@ -204,10 +204,19 @@ export async function pullSync({ token, repo, path, password }) {
   const entry = Array.isArray(tree.tree) ? tree.tree.find((t) => t.path === file) : null;
   if (!entry) throw new SyncError(`仓库里没有找到 ${file}`);
 
-  const blob = await ghJson(`/repos/${repo}/git/blobs/${entry.sha}`, token);
+  // GitHub 的 GET blob 对超过 1MB 的内容不返回（content 为空、encoding 为 "none"），
+  // 所以这里用 raw 媒体类型直接下载文件本体，大小不受 1MB 限制。
+  const rawRes = await ghFetch(`/repos/${repo}/git/blobs/${entry.sha}`, token, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github.raw',
+      'X-GitHub-Api-Version': '2022-11-28',
+    },
+  });
+  if (!rawRes.ok) throw ghError(rawRes, '下载同步数据');
   let payload;
   try {
-    payload = JSON.parse(textDecoder.decode(b64ToBytes(blob.content)));
+    payload = JSON.parse(await rawRes.text());
   } catch {
     throw new SyncError('仓库里的文件不是有效的同步数据');
   }

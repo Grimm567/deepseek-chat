@@ -982,9 +982,10 @@ html[data-device="desktop"] .msg-actions { display: none; }
 
 .edit-bar-cancel:active { opacity: .7; }
 
-/* 键盘弹起时显示在顶栏、设置按钮左边的「收起键盘并复位」按钮 */
+/* 顶栏、设置按钮左边的「强制复位」按钮：任何时候都显示。
+   键盘没弹时点它没有副作用，只会强制重算一次布局。 */
 .kb-dismiss {
-  display: none;
+  display: grid;
   width: 36px;
   height: 36px;
   flex-shrink: 0;
@@ -998,7 +999,7 @@ html[data-device="desktop"] .msg-actions { display: none; }
   cursor: pointer;
 }
 
-html.kb-open .kb-dismiss { display: grid; }
+.kb-dismiss:active { transform: scale(.94); }
 
 .composer-wrap {
   flex-shrink: 0;
