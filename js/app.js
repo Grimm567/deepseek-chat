@@ -3680,18 +3680,27 @@ function bindViewport() {
 
 /* ------------------------------ 版本更新检测 ------------------------------ */
 
-let assetStamp = '';
 let updateNoticeShown = false;
 
-/** 取线上 js/app.js 的版本指纹（Last-Modified + 大小），HEAD 请求不下载正文 */
-async function fetchAssetStamp() {
+/** 当前页面里写死的版本号（index.html 底部那个） */
+function localAppVersion() {
+  const node = document.getElementById('appVersion');
+  const m = node ? node.textContent.match(/(\d+(?:\.\d+)+)/) : null;
+  return m ? m[1] : '';
+}
+
+/**
+ * 取线上 index.html 里的版本号。
+ * 不用 Last-Modified / Content-Length 做指纹：GitHub Pages 的 CDN 边缘节点之间
+ * 这两个响应头会抖动，60 秒一次的检查会反复误判成「有新版本」而弹提示。
+ */
+async function fetchRemoteVersion() {
   try {
-    const res = await fetch('js/app.js?t=' + Date.now(), { method: 'HEAD', cache: 'no-store' });
+    const res = await fetch('index.html?t=' + Date.now(), { cache: 'no-store' });
     if (!res.ok) return '';
-    return [
-      res.headers.get('last-modified') || '',
-      res.headers.get('content-length') || '',
-    ].join('|');
+    const text = await res.text();
+    const m = text.match(/当前版本：\s*(\d+(?:\.\d+)+)/);
+    return m ? m[1] : '';
   } catch {
     return '';
   }
@@ -3707,13 +3716,10 @@ function showUpdateNotice() {
 }
 
 async function checkForUpdate() {
-  const stamp = await fetchAssetStamp();
-  if (!stamp) return;
-  if (!assetStamp) {
-    assetStamp = stamp;
-    return;
-  }
-  if (stamp !== assetStamp) showUpdateNotice();
+  const mine = localAppVersion();
+  const remote = await fetchRemoteVersion();
+  if (!mine || !remote) return;
+  if (remote !== mine) showUpdateNotice();
 }
 
 function bindUpdateCheck() {
