@@ -2829,14 +2829,17 @@ async function doSyncPull() {
 // 超过这个时长没聊过，才进入清理候选
 const CLEANUP_STALE_MS = 3 * 24 * 60 * 60 * 1000;
 
-/** 3 天未聊、且聊天记录里含图片的会话（按最后活跃时间升序） */
+/** 3 天未聊、且聊天记录里含图片的会话，按占用大小从大到小 */
 function staleImageSessions() {
   const now = Date.now();
-  return (state.sessions || []).filter((session) => {
-    const last = session.updatedAt || session.createdAt || 0;
-    if (now - last <= CLEANUP_STALE_MS) return false;
-    return (session.messages || []).some((m) => Array.isArray(m.images) && m.images.length > 0);
-  }).sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
+  return (state.sessions || [])
+    .filter((session) => {
+      const last = session.updatedAt || session.createdAt || 0;
+      if (now - last <= CLEANUP_STALE_MS) return false;
+      return (session.messages || []).some((m) => Array.isArray(m.images) && m.images.length > 0);
+    })
+    .map((session) => ({ session, stats: imageStats(session) }))
+    .sort((a, b) => b.stats.bytes - a.stats.bytes);
 }
 
 /** 统计会话里图片张数与估算字节数（base64 约 4/3 膨胀） */
@@ -2882,8 +2885,9 @@ function openCleanup() {
     if (deleteBtn) deleteBtn.disabled = true;
   } else {
     if (deleteBtn) deleteBtn.disabled = false;
-    for (const session of items) {
-      const stats = imageStats(session);
+    for (const entry of items) {
+      const session = entry.session;
+      const stats = entry.stats;
       const row = el('label', 'cleanup-row');
       const box = el('input');
       box.type = 'checkbox';
@@ -2893,7 +2897,7 @@ function openCleanup() {
       const info = el('div', 'cleanup-info');
       info.appendChild(el('div', 'cleanup-title', session.title || '未命名对话'));
       info.appendChild(el('div', 'cleanup-meta',
-        `最后活跃 ${formatShortTime(session.updatedAt)} · ${stats.count} 张图 · 约 ${formatBytes(stats.bytes)}`));
+        `${formatBytes(stats.bytes)} · ${stats.count} 张图 · 最后活跃 ${formatShortTime(session.updatedAt)}`));
       row.appendChild(box);
       row.appendChild(info);
       list.appendChild(row);
