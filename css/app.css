@@ -1318,6 +1318,51 @@ html.kb-open .chat {
   border-top: 1px solid var(--line);
 }
 
+/* 清理带图旧会话：列表行 */
+.cleanup-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.cleanup-row:last-child { border-bottom: 0; }
+
+.cleanup-row input {
+  margin-top: 3px;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}
+
+.cleanup-info { flex: 1; min-width: 0; }
+
+.cleanup-title {
+  font-size: 14px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cleanup-meta {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.cleanup-empty {
+  padding: 24px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.cleanup-foot { display: flex; gap: 10px; }
+.cleanup-foot .ghost-btn { flex: 1; }
+
 .field { display: block; margin-bottom: 14px; }
 
 .field > span {

@@ -2824,6 +2824,128 @@ async function doSyncPull() {
   }
 }
 
+/* ------------------------------ 清理带图的旧会话 ------------------------------ */
+
+// 超过这个时长没聊过，才进入清理候选
+const CLEANUP_STALE_MS = 3 * 24 * 60 * 60 * 1000;
+
+/** 3 天未聊、且聊天记录里含图片的会话，按占用大小从大到小 */
+function staleImageSessions() {
+  const now = Date.now();
+  return (state.sessions || [])
+    .filter((session) => {
+      const last = session.updatedAt || session.createdAt || 0;
+      if (now - last <= CLEANUP_STALE_MS) return false;
+      return (session.messages || []).some((m) => Array.isArray(m.images) && m.images.length > 0);
+    })
+    .map((session) => ({ session, stats: imageStats(session) }))
+    .sort((a, b) => b.stats.bytes - a.stats.bytes);
+}
+
+/** 统计会话里图片张数与估算字节数（base64 约 4/3 膨胀） */
+function imageStats(session) {
+  let count = 0;
+  let bytes = 0;
+  for (const m of session.messages || []) {
+    for (const img of m.images || []) {
+      count += 1;
+      const url = img && img.dataUrl ? String(img.dataUrl) : '';
+      const comma = url.indexOf(',');
+      bytes += comma >= 0 ? Math.round((url.length - comma - 1) * 0.75) : 0;
+    }
+  }
+  return { count, bytes };
+}
+
+function formatBytes(n) {
+  if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+  if (n >= 1024) return Math.round(n / 1024) + ' KB';
+  return n + ' B';
+}
+
+function formatShortTime(ms) {
+  if (!ms) return '未知';
+  const d = new Date(ms);
+  const pad = (v) => String(v).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function openCleanup() {
+  const modal = document.getElementById('cleanupModal');
+  const list = document.getElementById('cleanupList');
+  if (!modal || !list) return;
+  const items = staleImageSessions();
+  const deleteBtn = document.getElementById('btnCleanupDelete');
+  const allBtn = document.getElementById('btnCleanupAll');
+  if (allBtn) allBtn.textContent = '全选';
+
+  list.innerHTML = '';
+  if (!items.length) {
+    list.appendChild(el('div', 'cleanup-empty', '没有符合条件的会话（3 天未聊且含图片）'));
+    if (deleteBtn) deleteBtn.disabled = true;
+  } else {
+    if (deleteBtn) deleteBtn.disabled = false;
+    for (const entry of items) {
+      const session = entry.session;
+      const stats = entry.stats;
+      const row = el('label', 'cleanup-row');
+      const box = el('input');
+      box.type = 'checkbox';
+      box.dataset.id = session.id;
+      // 默认全选：这个弹窗就是为「一次清掉」准备的
+      box.checked = true;
+      const info = el('div', 'cleanup-info');
+      info.appendChild(el('div', 'cleanup-title', session.title || '未命名对话'));
+      info.appendChild(el('div', 'cleanup-meta',
+        `${formatBytes(stats.bytes)} · ${stats.count} 张图 · 最后活跃 ${formatShortTime(session.updatedAt)}`));
+      row.appendChild(box);
+      row.appendChild(info);
+      list.appendChild(row);
+    }
+  }
+
+  modal.hidden = false;
+  modal.style.display = 'flex';
+  requestAnimationFrame(() => {
+    modal.style.opacity = '1';
+    modal.classList.add('open');
+  });
+}
+
+function closeCleanup() {
+  const modal = document.getElementById('cleanupModal');
+  if (!modal) return;
+  modal.style.opacity = '0';
+  modal.classList.remove('open');
+  setTimeout(() => {
+    modal.hidden = true;
+    modal.style.display = 'none';
+  }, 160);
+}
+
+async function doCleanupDelete() {
+  const list = document.getElementById('cleanupList');
+  if (!list) return;
+  const checked = Array.from(list.querySelectorAll('input[type="checkbox"]')).filter((b) => b.checked);
+  const ids = checked.map((b) => b.dataset.id).filter(Boolean);
+  if (!ids.length) {
+    toast('先勾选要删除的会话');
+    return;
+  }
+  if (!window.confirm(`删除 ${ids.length} 个会话？此操作不可恢复。`)) return;
+  let removed = 0;
+  for (const id of ids) {
+    try { await db.deleteSession(id); } catch { /* 单个失败不影响其它 */ }
+    removed += 1;
+  }
+  const idSet = new Set(ids);
+  state.sessions = state.sessions.filter((s) => !idSet.has(s.id));
+  if (state.currentId && idSet.has(state.currentId)) state.currentId = null;
+  renderAll();
+  closeCleanup();
+  toast(`已删除 ${removed} 个会话`);
+}
+
 async function doImport(file) {  try {
     toast('正在解析…');
     const imported = await importArchive(file);
@@ -3009,6 +3131,16 @@ function bindEvents() {
   $('btnImport').addEventListener('click', () => dom.archiveInput.click());
   $('btnSyncPush').addEventListener('click', doSyncPush);
   $('btnSyncPull').addEventListener('click', doSyncPull);
+  $('btnCleanupOld').addEventListener('click', openCleanup);
+  $('btnCleanupClose').addEventListener('click', closeCleanup);
+  $('btnCleanupDelete').addEventListener('click', doCleanupDelete);
+  $('btnCleanupAll').addEventListener('click', (e) => {
+    const boxes = Array.from(document.querySelectorAll('#cleanupList input[type="checkbox"]'));
+    if (!boxes.length) return;
+    const allChecked = boxes.every((b) => b.checked);
+    boxes.forEach((b) => { b.checked = !allChecked; });
+    e.currentTarget.textContent = allChecked ? '全选' : '取消全选';
+  });
   $('btnClear').addEventListener('click', async () => {
     if (!window.confirm('清空全部对话？此操作不可恢复。')) return;
     await db.clearSessions().catch(() => {});
