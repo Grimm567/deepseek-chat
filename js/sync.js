@@ -86,26 +86,46 @@ async function decryptText(payload, password) {
 
 const GZIP_MAGIC = [0x1f, 0x8b];
 
-/** gzip 压缩字节；环境不支持时原样返回 */
+/**
+ * 上传端不再压缩：直接返回原字节。
+ * 旧版会把数据 gzip 后再上传，而 iOS 15 Safari 没有 DecompressionStream，
+ * 压缩数据在 iPhone 上永远解不开，且自动拉取会静默吞掉错误（用户只看到「不同步」）。
+ * 统一上传明文 JSON（内容加密仍由 encryptText 做端到端加密），换取所有设备都能读；
+ * 体积会变大，但同步的正确性优先。
+ */
 async function gzipBytes(bytes) {
-  if (typeof CompressionStream !== 'function') return bytes;
-  try {
-    const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
-  } catch {
-    return bytes;
-  }
+  return bytes;
 }
 
-/** 若数据是 gzip 就解压，否则原样返回（兼容旧版本上传的明文 JSON） */
+/**
+ * 若数据是 gzip 就解压，否则原样返回。
+ * 保留这段只为兼容旧版本已经上传的 gzip 数据；新上传的数据不再是 gzip。
+ */
 async function maybeGunzip(bytes) {
   const isGzip = bytes.length > 2 && bytes[0] === GZIP_MAGIC[0] && bytes[1] === GZIP_MAGIC[1];
   if (!isGzip) return bytes;
   if (typeof DecompressionStream !== 'function') {
-    throw new SyncError('数据是压缩包，但当前浏览器不支持解压（请升级系统或换浏览器）');
+    // 给出可操作的出路，而不是一句「不支持」
+    const err = new SyncError(
+      '云端数据是旧版 gzip 压缩格式，当前浏览器不支持解压（iOS 15 Safari 等老系统没有 DecompressionStream）。' +
+      '处理办法：1) 换用 Chrome / Edge / Safari 16.4+ 打开同一仓库并「拉取」一次，新版会以明文重新上传；' +
+      '2) 或先在能解压的设备上导出备份，再用新版「按本地覆盖上传」。'
+    );
+    err.code = 'GZIP_UNSUPPORTED';
+    throw err;
   }
-  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  try {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  } catch (err) {
+    if (err instanceof SyncError) throw err;
+    const wrapped = new SyncError(
+      '云端数据解压失败：文件可能不完整或已损坏。' +
+      '可先在能正常同步的设备上导出备份，然后再重新上传一次同步数据。'
+    );
+    wrapped.code = 'GZIP_CORRUPT';
+    throw wrapped;
+  }
 }
 
 /* ------------------------------ GitHub API ------------------------------ */
@@ -176,14 +196,11 @@ export async function pushSync({ token, repo, path, password, sessions, onStep }
   step('打包数据…');
   const plain = JSON.stringify({ v: 1, exportedAt: Date.now(), sessions });
   const payload = password ? await encryptText(plain, password) : { v: 1, encrypted: false, data: plain };
+  // 不再 gzip：旧版压缩后的数据在 iOS 15 Safari 上永远拉不开（没有 DecompressionStream），
+  // 这里统一写明文 JSON（端到端加密仍在 encryptText 里做），用体积换全平台可读。
   const rawBytes = textEncoder.encode(JSON.stringify(payload));
-  // 先 gzip 再 base64：图片 dataUrl 是 ASCII，压缩率很高，上传体积能降 60-70%，
-  // 这是「上传数据块」卡住的主要原因
-  const packed = await gzipBytes(rawBytes);
-  const contentB64 = bytesToB64(packed);
-  const packedNote = packed.length < rawBytes.length
-    ? `压缩后 ${(packed.length / 1024 / 1024).toFixed(1)} MB`
-    : `${(rawBytes.length / 1024 / 1024).toFixed(1)} MB`;
+  const contentB64 = bytesToB64(rawBytes);
+  const packedNote = `${(rawBytes.length / 1024 / 1024).toFixed(1)} MB`;
 
   const api = (p, init) => ghJson(p, token, Object.assign({ headers: HEADERS_JSON(token) }, init || {}));
 
@@ -297,6 +314,37 @@ export async function pullSync({ token, repo, path, password }) {
 
 /* ------------------------------ 合并 ------------------------------ */
 
+/**
+ * 远端是「剥图版」而本地还有原图时，把本地图片补回来。
+ * 剥图版的特征：消息带 imagesStripped: true 且 images 被清空（见 app.js 的 stripSessionImages）。
+ * 关闭「同步图片」的设备上传后 updatedAt 可能更新，若不处理，含图设备 pull 一次图片就永久丢失。
+ */
+function keepLocalImages(remoteSession, localSession) {
+  if (!remoteSession || !localSession) return remoteSession;
+  const remoteMsgs = Array.isArray(remoteSession.messages) ? remoteSession.messages : null;
+  const localMsgs = Array.isArray(localSession.messages) ? localSession.messages : null;
+  if (!remoteMsgs || !localMsgs || !remoteMsgs.length) return remoteSession;
+  const localById = new Map();
+  localMsgs.forEach((m, i) => {
+    if (!m) return;
+    // 消息 id 对不上（旧数据）时按位置兜底
+    localById.set(m.id != null ? String(m.id) : '#' + i, m);
+  });
+  let restored = 0;
+  const messages = remoteMsgs.map((m, i) => {
+    if (!m || !m.imagesStripped) return m;
+    if (Array.isArray(m.images) && m.images.length) return m;
+    const localMsg = localById.get(m.id != null ? String(m.id) : '#' + i);
+    if (!localMsg || !Array.isArray(localMsg.images) || !localMsg.images.length) return m;
+    restored += 1;
+    const copy = Object.assign({}, m, { images: localMsg.images });
+    delete copy.imagesStripped;
+    return copy;
+  });
+  if (!restored) return remoteSession;
+  return Object.assign({}, remoteSession, { messages });
+}
+
 /** 按会话 id 合并：同 id 取 updatedAt 更新的，其余各自保留 */
 export function mergeSessions(local, remote) {
   const map = new Map();
@@ -310,7 +358,8 @@ export function mergeSessions(local, remote) {
       map.set(s.id, s);
       added += 1;
     } else if ((s.updatedAt || 0) > (cur.updatedAt || 0)) {
-      map.set(s.id, s);
+      // 远端更新，但可能是剥图版：本地有原图就把图留住，否则图片永久丢失
+      map.set(s.id, keepLocalImages(s, cur));
       updated += 1;
     }
   }
@@ -326,7 +375,12 @@ export function mergeSessions(local, remote) {
 const MANIFEST_KEY = 'ds-sync-manifest-v1';
 const INDEX_PATH = 'sync/index.json';
 
-/** 上次成功同步的清单：{ repo, files: { [id]: updatedAt } } */
+/**
+ * 上次成功同步的清单：
+ * { repo, files: { [id]: updatedAt }, config: { key, includeImages } }
+ * files 的语义是「本机确认自己在云端拥有的会话」：push 成功后 = 本次上传的会话，
+ * pull 成功后 = 云端清单。removed 靠它判断「本地删除了哪些云端会话」。
+ */
 function loadManifest(repo) {
   try {
     const raw = localStorage.getItem(MANIFEST_KEY);
@@ -336,26 +390,92 @@ function loadManifest(repo) {
   return { repo, files: {} };
 }
 
-function saveManifest(repo, files) {
+/** 覆盖写入清单；config 传 undefined 时保留旧指纹（pull 拿不到 includeImages，不能把它冲掉） */
+function saveManifest(repo, files, config) {
   try {
-    localStorage.setItem(MANIFEST_KEY, JSON.stringify({ repo, files }));
+    const prev = loadManifest(repo);
+    const data = { repo, files: files || {} };
+    if (config) data.config = config;
+    else if (prev && prev.config) data.config = prev.config;
+    localStorage.setItem(MANIFEST_KEY, JSON.stringify(data));
   } catch { /* 存不下也不影响主流程 */ }
+}
+
+/** 从会话内容推断这次上传是否带图：只要有一条消息带剥图标记，就说明上传时关掉了图片 */
+function inferIncludeImages(sessions) {
+  for (const session of Array.isArray(sessions) ? sessions : []) {
+    const messages = Array.isArray(session && session.messages) ? session.messages : [];
+    for (const m of messages) {
+      if (m && m.imagesStripped) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * 同步配置指纹：密码 SHA-256 的十六进制前 16 位 + 「同步图片」开关。
+ * 改同步密码 / 切换「同步图片」都不会改会话的 updatedAt，push 会被判成「没变化」而跳过，
+ * 云端就永远停在旧密码 / 旧内容；指纹不一致时把全部会话视为已变化（等价 force）。
+ */
+async function configFingerprint(password, includeImages, previous, sessions) {
+  let hash = '';
+  if (password) {
+    try {
+      const digest = await crypto.subtle.digest('SHA-256', textEncoder.encode(String(password)));
+      hash = Array.from(new Uint8Array(digest).slice(0, 8))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    } catch {
+      // 非安全上下文拿不到 subtle 时的退化：只用于本机比对，绝不上传
+      hash = 'plain-' + String(password);
+    }
+  }
+  // 自动同步调用时没有 includeImages 参数：优先沿用上次记录的开关，
+  // 其次从会话的剥图标记推断，避免把「没传参数」误判成「切换了开关」。
+  let images = includeImages;
+  if (images === undefined) {
+    if (previous && typeof previous.includeImages === 'boolean') images = previous.includeImages;
+    else images = inferIncludeImages(sessions);
+  }
+  return { key: `${hash}:${images ? 1 : 0}`, includeImages: !!images };
+}
+
+/** 读取云端 index.json 清单：{ [id]: updatedAt }；没有清单返回 null（不能返回 {}，要区分「不存在」） */
+async function readRemoteIndex(token, repo) {
+  const res = await ghFetch(`/repos/${repo}/contents/${INDEX_PATH}`, token, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github.raw',
+      'X-GitHub-Api-Version': '2022-11-28',
+    },
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw ghError(res, '读取云端清单');
+  try {
+    const data = JSON.parse(await res.text());
+    const files = data && data.sessions;
+    // 只接受「对象形式」的清单；数组/字符串等异常结构按「没有清单」处理，避免污染并集
+    if (!files || typeof files !== 'object' || Array.isArray(files)) return null;
+    return files;
+  } catch {
+    return null;
+  }
 }
 
 function sessionPath(id) {
   return `sync/${encodeURIComponent(id)}.json`;
 }
 
-/** 会话 → 文件内容（JSON 信封；先 gzip 再加密，压缩率保留） */
+/** 会话 → 文件内容（JSON 信封；不压缩，见 gzipBytes 的说明） */
 async function packSession(session, password) {
-  const packed = await gzipBytes(textEncoder.encode(JSON.stringify(session)));
+  const bytes = textEncoder.encode(JSON.stringify(session));
   if (!password) {
-    return JSON.stringify({ v: 1, encrypted: false, data: bytesToB64(packed) });
+    return JSON.stringify({ v: 1, encrypted: false, data: bytesToB64(bytes) });
   }
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveKey(password, salt);
-  const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, packed);
+  const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes);
   return JSON.stringify({
     v: 1,
     encrypted: true,
@@ -386,21 +506,53 @@ async function unpackSession(text, password) {
   return JSON.parse(textDecoder.decode(await maybeGunzip(bytes)));
 }
 
-/** 增量上传：只写变化的会话文件 + 清单；删除的会话从树里移除 */
-export async function pushIncremental({ token, repo, password, sessions, force = false, onStep }) {
+/**
+ * 增量上传：只写变化的会话文件 + 清单；删除的会话从树里移除。
+ * 清单（index.json）写成「云端 ∪ 本地」的并集，绝不直接用本地全集覆盖云端，
+ * 否则另一台设备独有、本机还没拉下来的会话会从清单里消失，那台设备 pull 时会误删。
+ */
+export async function pushIncremental({ token, repo, password, sessions, force = false, includeImages, onStep }) {
   if (!token) throw new SyncError('还没有填写 Token');
   if (!repo) throw new SyncError('还没有填写仓库名称');
   const step = (m) => { if (typeof onStep === 'function') onStep(m); };
   const branch = 'main';
+  const list = Array.isArray(sessions) ? sessions : [];
 
   const manifest = loadManifest(repo);
+  // prev：本机上次成功同步、确认在云端的会话（id -> updatedAt），用来判断「本地删除了什么」
   const prev = manifest.files || {};
   const current = {};
-  for (const s of sessions) current[s.id] = s.updatedAt || 0;
+  for (const s of list) {
+    if (!s || s.id == null) continue; // 数据损坏时不要把 null 也写成会话文件
+    current[s.id] = s.updatedAt || 0;
+  }
 
-  const changed = sessions.filter((s) => force || !prev[s.id] || prev[s.id] < (s.updatedAt || 0));
-  const removed = Object.keys(prev).filter((id) => !(id in current));
-  if (!force && !changed.length && !removed.length) {
+  // 1) 先读云端清单：增量同步必须以云端为基准。远端独有的 id 必须原样写回清单，
+  //    它们的分片文件也还在 base_tree 里，不需要重新上传。
+  step('读取云端清单…');
+  const remoteFiles = await readRemoteIndex(token, repo);
+  const remoteKnown = remoteFiles || {};
+  const remoteHas = (id) => Object.prototype.hasOwnProperty.call(remoteKnown, id);
+
+  // 2) 配置指纹：改同步密码 / 切换「同步图片」后会话的 updatedAt 不变，
+  //    不比对指纹的话 push 会被 skipped，云端永远停在旧密码 / 旧内容。
+  const config = await configFingerprint(password, includeImages, manifest.config || null, list);
+  const configChanged = !!(manifest.config && manifest.config.key && manifest.config.key !== config.key);
+
+  step('对比变化…');
+  const changed = list.filter((s) => {
+    if (!s || s.id == null) return false;
+    if (force || configChanged) return true;
+    if (!remoteHas(s.id)) return true; // 云端还没有：需要上传
+    return (s.updatedAt || 0) > (remoteKnown[s.id] || 0);
+  });
+  const changedIds = new Set(changed.map((s) => s.id));
+  // removed 必须同时满足：本机上次同步过、本次会话里没有、云端清单里还在。
+  // 只用本机 manifest 判断会把「另一台设备独有、本机还没拉下来」的会话也删掉。
+  const removed = Object.keys(prev).filter((id) => !(id in current) && remoteHas(id));
+  if (!force && !configChanged && !changed.length && !removed.length) {
+    // 旧版清单没有指纹时顺手补记一次，否则以后改密码 / 切开关永远检测不到
+    if (!manifest.config || manifest.config.key !== config.key) saveManifest(repo, prev, config);
     return { skipped: true, changed: 0, removed: 0, bytes: 0 };
   }
 
@@ -409,8 +561,17 @@ export async function pushIncremental({ token, repo, password, sessions, force =
   for (const s of changed) {
     files.push({ path: sessionPath(s.id), content: await packSession(s, password) });
   }
+  // 云端清单 = 云端旧清单 ∪ 本次会话（保留远端独有 id），再删掉本次确认要删的条目。
+  // 上传过的条目写本地版本，没上传的条目保留云端记录的版本。
+  const indexFiles = Object.assign({}, remoteKnown);
+  for (const s of list) {
+    if (!s || s.id == null) continue;
+    const id = s.id;
+    indexFiles[id] = changedIds.has(id) ? (s.updatedAt || 0) : (remoteKnown[id] || 0);
+  }
+  for (const id of removed) delete indexFiles[id];
   // 清单只放 id 和更新时间，不含聊天内容，便于拉取时直接比对
-  files.push({ path: INDEX_PATH, content: JSON.stringify({ v: 2, updatedAt: Date.now(), sessions: current }) });
+  files.push({ path: INDEX_PATH, content: JSON.stringify({ v: 2, updatedAt: Date.now(), sessions: indexFiles }) });
 
   const api = (p, init) => ghJson(p, token, Object.assign({ headers: HEADERS_JSON(token) }, init || {}));
 
@@ -480,7 +641,9 @@ export async function pushIncremental({ token, repo, password, sessions, force =
     });
   }
 
-  saveManifest(repo, current);
+  // 本机确认拥有的会话 = 本次上传的会话（云端并集里远端独有的 id 不在本机，不能记进 manifest，
+  // 否则下次 push 会把它们当成「本地已删除」而从云端删掉）
+  saveManifest(repo, current, config);
   return { skipped: false, changed: changed.length, removed: removed.length, bytes };
 }
 
@@ -525,6 +688,10 @@ export async function pullIncremental({ token, repo, password, localSessions, on
       sessions = JSON.parse(legacy.data).sessions || [];
     }
     const merged = mergeSessions(local, sessions);
+    // 旧版单文件没有分片清单：把这批会话记进 manifest，后续 push 才能算出「本地删除了什么」
+    const legacyFiles = {};
+    for (const s of sessions) if (s && s.id) legacyFiles[s.id] = s.updatedAt || 0;
+    saveManifest(repo, legacyFiles);
     return {
       sessions: merged.sessions,
       added: merged.added,
@@ -561,6 +728,10 @@ export async function pullIncremental({ token, repo, password, localSessions, on
   }
 
   const merged = mergeSessions(local, downloaded);
+  // 关键：拉取成功后把「云端清单」写回本机 manifest（config 指纹由 saveManifest 保留）。
+  // 不写的话 prev 与云端不同构：本地删除不会再传播到云端（removed 算不出来），
+  // 云端已删除 / 未上传的条目会被反复判定，产生幽灵条目和重复全量上传。
+  saveManifest(repo, remoteFiles);
   return {
     sessions: merged.sessions,
     added: merged.added,
@@ -576,21 +747,8 @@ export async function pullIncremental({ token, repo, password, localSessions, on
 export async function fetchRemoteIndex({ token, repo }) {
   if (!token) throw new SyncError('还没有填写 Token');
   if (!repo) throw new SyncError('还没有填写仓库名称');
-  const res = await ghFetch(`/repos/${repo}/contents/${INDEX_PATH}`, token, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: 'application/vnd.github.raw',
-      'X-GitHub-Api-Version': '2022-11-28',
-    },
-  });
-  if (res.status === 404) return null;
-  if (!res.ok) throw ghError(res, '读取清单');
-  try {
-    const data = JSON.parse(await res.text());
-    return (data && data.sessions) || {};
-  } catch {
-    return null;
-  }
+  // 和 push/pull 共用同一个读取实现，避免两处解析口径不一致（例如清单损坏时的返回值）
+  return readRemoteIndex(token, repo);
 }
 
 /** 本机上次成功同步的清单：用来区分「云端已删除」和「本地还没上传」 */

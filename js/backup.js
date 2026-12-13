@@ -263,6 +263,26 @@ export function bytesToDataUrl(bytes, mime) {
   return `data:${mime || 'image/jpeg'};base64,${btoa(binary)}`;
 }
 
+/**
+ * 按文件头魔数判断图片 MIME。不能信文件名后缀：本客户端导入时一律用 canvas
+ * 转成 JPEG（app.js 的 readImage → toDataURL('image/jpeg')），但 name 还留着
+ * 原文件名 image.png/.webp/.gif，导出再导入若按后缀标 MIME，浏览器解不出 → 裂图。
+ * JPEG: FF D8 FF / PNG: 89 50 4E 47 / GIF: 47 49 46 38 / WEBP: RIFF....WEBP。
+ */
+export function sniffImageMime(bytes) {
+  if (!bytes || bytes.length < 4) return 'image/jpeg';
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) return 'image/gif';
+  // WEBP: 'RIFF' + 4 字节长度 + 'WEBP'
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) return 'image/webp';
+  return 'image/jpeg';
+}
+
 /** 导出全部会话为官方格式 ZIP */
 export function exportArchive(sessions) {
   const entries = [];
@@ -304,8 +324,15 @@ export function exportArchive(sessions) {
 function pathFromCurrent(messages, currentId) {
   const byId = new Map(messages.map((m) => [m.id, m]));
   const out = [];
+  // 环检测：parent_id 若互相指向（损坏或恶意构造的归档），无检测会死循环、
+  // 页面 100% CPU 卡死。访问过的节点再遇到就说明有环，直接抛错交给导入方提示。
+  const visited = new Set();
   let node = byId.get(currentId);
   while (node) {
+    if (visited.has(node.id)) {
+      throw new Error(`归档消息链损坏（parent_id 存在环，节点 ${node.id}），已中止导入`);
+    }
+    visited.add(node.id);
     out.push(node);
     node = node.parent_id == null ? undefined : byId.get(node.parent_id);
   }
@@ -321,7 +348,7 @@ function findParentFile(messages, child) {
 }
 
 /** 归档会话 -> 本地会话 */
-function archiveToSession(archive, files, fallbackTitle) {
+export function archiveToSession(archive, files, fallbackTitle) {
   const messages = pathFromCurrent(archive.messages || [], archive.current_message_id);
   const out = [];
   let previousUser = null;
@@ -335,10 +362,9 @@ function archiveToSession(archive, files, fallbackTitle) {
         for (const f of fileFrag.files) {
           const entry = f.export_path && files[f.export_path];
           if (!entry) continue;
-          let mime = 'image/jpeg';
-          if (/\.png$/i.test(f.file_name || '')) mime = 'image/png';
-          else if (/\.webp$/i.test(f.file_name || '')) mime = 'image/webp';
-          else if (/\.gif$/i.test(f.file_name || '')) mime = 'image/gif';
+          // MIME 按文件头判断，不按 file_name 后缀（后缀可能是原图的 .png/.webp/.gif，
+          // 实际字节是 canvas 转出来的 JPEG）。
+          const mime = sniffImageMime(entry);
           images.push({
             id: String(f.id || images.length),
             name: f.file_name || 'image',
@@ -350,6 +376,9 @@ function archiveToSession(archive, files, fallbackTitle) {
       const item = {
         id: `u_${msg.id}_${Math.random().toString(36).slice(2, 7)}`,
         role: 'user',
+        // 必须显式记录父节点：否则导入后所有消息都会挤在根节点下，
+        // 表现为「全部 AI 回复变成同一条消息的 N 个分支、用户发言全部消失」
+        parentId: out.length ? out[out.length - 1].id : null,
         content: pickText(frags, 'REQUEST'),
         images,
         ts: parseIso(msg.inserted_at),
@@ -361,6 +390,7 @@ function archiveToSession(archive, files, fallbackTitle) {
       out.push({
         id: `a_${msg.id}_${Math.random().toString(36).slice(2, 7)}`,
         role: 'assistant',
+        parentId: previousUser.id,
         content: pickText(frags, 'RESPONSE'),
         reasoning: pickText(frags, 'THINK'),
         thinking: !!msg.thinking_enabled,
@@ -376,6 +406,7 @@ function archiveToSession(archive, files, fallbackTitle) {
     createdAt: parseIso(archive.inserted_at),
     updatedAt: parseIso(archive.updated_at),
     pinned: false,
+    choice: {},
     messages: out,
   };
 }

@@ -1,5 +1,5 @@
-{
-  "name": "deepseek-chat-pwa",
-  "private": true,
-  "type": "module"
+﻿{
+    "private":  true,
+    "name":  "chat",
+    "type":  "module"
 }
