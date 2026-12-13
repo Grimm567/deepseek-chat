@@ -569,3 +569,31 @@ export async function pullIncremental({ token, repo, password, localSessions, on
     legacy: false,
   };
 }
+
+/* ------------------------------ 轻量读取（自动下载用） ------------------------------ */
+
+/** 只读清单（几 KB）：{ [id]: updatedAt }；没有清单返回 null */
+export async function fetchRemoteIndex({ token, repo }) {
+  if (!token) throw new SyncError('还没有填写 Token');
+  if (!repo) throw new SyncError('还没有填写仓库名称');
+  const res = await ghFetch(`/repos/${repo}/contents/${INDEX_PATH}`, token, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github.raw',
+      'X-GitHub-Api-Version': '2022-11-28',
+    },
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw ghError(res, '读取清单');
+  try {
+    const data = JSON.parse(await res.text());
+    return (data && data.sessions) || {};
+  } catch {
+    return null;
+  }
+}
+
+/** 本机上次成功同步的清单：用来区分「云端已删除」和「本地还没上传」 */
+export function getSyncedFiles(repo) {
+  return loadManifest(repo).files || {};
+}

@@ -2,7 +2,7 @@ import { renderMarkdown, renderBlocks, setBoldLimit, setCustomSyntax } from './m
 import { streamMessage, verifyKey, ApiError, DEFAULT_BASE_URL, DEFAULT_MODEL } from './api.js';
 import * as db from './db.js';
 import { exportArchive, importArchive } from './backup.js';
-import { pushIncremental, pullIncremental, mergeSessions } from './sync.js';
+import { pushIncremental, pullIncremental, mergeSessions, fetchRemoteIndex, getSyncedFiles } from './sync.js';
 
 /* ------------------------------ 设置 ------------------------------ */
 
@@ -2892,6 +2892,98 @@ async function runAutoSync() {
   }
 }
 
+/* ------------------------------ 自动下载（10 秒检测） ------------------------------ */
+
+const AUTO_PULL_INTERVAL = 10000;
+let autoPullTimer = 0;
+let autoPullBusy = false;
+
+function startAutoPull() {
+  if (autoPullTimer) return;
+  setTimeout(autoPullTick, 4000);
+  autoPullTimer = setInterval(autoPullTick, AUTO_PULL_INTERVAL);
+}
+
+async function autoPullTick() {
+  if (autoPullBusy) return;
+  if (!state.settings.autoSync) return;
+  // 正在生成时别动本地数据，等下一轮
+  if (state.sessions.some((s) => isStreaming(s.id))) return;
+  const cfg = syncConfig();
+  if (!cfg.token || !cfg.repo) return;
+  autoPullBusy = true;
+  try {
+    const remote = await fetchRemoteIndex({ token: cfg.token, repo: cfg.repo });
+    if (!remote) return; // 还没用新结构上传过
+    const localMap = new Map(state.sessions.map((s) => [s.id, s]));
+    const syncedFiles = getSyncedFiles(cfg.repo);
+
+    const toDownload = [];
+    const conflicts = [];
+    for (const id of Object.keys(remote)) {
+      const remoteUpd = remote[id] || 0;
+      const local = localMap.get(id);
+      const localUpd = local ? (local.updatedAt || 0) : 0;
+      if (!local || remoteUpd > localUpd) toDownload.push(id);
+      else if (localUpd > remoteUpd) conflicts.push(id);
+    }
+    // 云端删除：上次同步过、本地还在、云端清单里已经没有
+    const deleted = Object.keys(syncedFiles).filter((id) => !(id in remote) && localMap.has(id));
+
+    if (!toDownload.length && !conflicts.length && !deleted.length) return;
+
+    let keepLocal = false;
+    if (conflicts.length) {
+      const names = conflicts.slice(0, 3).map((id) => (localMap.get(id) || {}).title || '未命名').join('、');
+      keepLocal = window.confirm(
+        `云端和本地都修改了 ${conflicts.length} 个会话（${names}）。\n\n` +
+        '确定 = 保留本地，自动上传覆盖云端\n' +
+        '取消 = 使用云端版本覆盖本地'
+      );
+    }
+
+    if (toDownload.length || (conflicts.length && !keepLocal)) {
+      const result = await pullIncremental({
+        token: cfg.token,
+        repo: cfg.repo,
+        password: cfg.password,
+        localSessions: state.sessions,
+      });
+      for (const session of result.sessions) {
+        const existing = state.sessions.find((s) => s.id === session.id);
+        if (!existing || (session.updatedAt || 0) > (existing.updatedAt || 0)) {
+          await db.putSession(session).catch(() => {});
+        }
+      }
+      state.sessions = result.sessions;
+      renderAll();
+      if (result.downloaded) toast(`已自动下载 ${result.downloaded} 个会话`, 3000);
+    }
+
+    if (deleted.length) {
+      const idSet = new Set(deleted);
+      for (const id of deleted) {
+        stopStream(id);
+        await db.deleteSession(id).catch(() => {});
+      }
+      state.sessions = state.sessions.filter((s) => !idSet.has(s.id));
+      if (state.currentId && idSet.has(state.currentId)) state.currentId = null;
+      renderAll();
+      toast(`已同步删除 ${deleted.length} 个会话`, 3000);
+    }
+
+    if (conflicts.length && keepLocal) {
+      const sessions = cfg.includeImages ? state.sessions : stripSessionImages(state.sessions);
+      await pushIncremental({ token: cfg.token, repo: cfg.repo, password: cfg.password, sessions });
+      toast('已按本地版本上传', 3000);
+    }
+  } catch {
+    /* 静默：网络不稳时下一轮自动重试 */
+  } finally {
+    autoPullBusy = false;
+  }
+}
+
 async function doSyncPull() {
   const cfg = syncConfig();
   if (!cfg.token || !cfg.repo) {
@@ -4048,6 +4140,7 @@ async function init() {
   }
 
   bindUpdateCheck();
+  startAutoPull();
 
   // 「回到底部」按钮按输入框的实际高度定位，输入框变高/键盘弹起时自动跟着走。
   // 高度没变就别写 --composer-h：变量在 :root 上，每次写都会让全文档重算样式，
