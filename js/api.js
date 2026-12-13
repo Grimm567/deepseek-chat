@@ -44,8 +44,33 @@ function formatStamp(ms) {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/** 粗估一条消息占多少「字符量」（图片按固定值），用于上下文预算裁剪 */
+function msgWeight(m) {
+  try {
+    if (typeof m.content === 'string') return m.content.length;
+    if (Array.isArray(m.content)) {
+      return m.content.reduce((n, part) => {
+        if (part && part.type === 'text') return n + (part.text || '').length;
+        if (part && part.type === 'image') return n + 8000;
+        return n + 200;
+      }, 0);
+    }
+  } catch { /* 忽略异常结构 */ }
+  return 0;
+}
+
+/** 超出预算就从最旧的消息开始丢；至少保留最近两条（当前提问 + 上一条上下文） */
+function trimToBudget(messages, maxChars) {
+  let total = messages.reduce((n, m) => n + msgWeight(m), 0);
+  while (total > maxChars && messages.length > 2) {
+    total -= msgWeight(messages[0]);
+    messages.shift();
+  }
+  return messages;
+}
+
 /** 本地消息 -> Messages API 的 messages */
-export function buildMessages(history) {
+export function buildMessages(history, options = {}) {
   const out = [];
   for (const msg of history) {
     if (msg.role === 'user') {
@@ -134,6 +159,10 @@ export function buildMessages(history) {
       else if (msg.content) out.push({ role: 'assistant', content: msg.content });
     }
   }
+  // 上下文预算：联网搜索/读网页会占掉大量上下文，历史太长会把输出空间挤没，
+  // 官方文档说的 max_tokens 结束原因之一就是「搜索之后上下文已用尽」。
+  const maxChars = Number(options.maxChars) || 0;
+  if (maxChars > 0) trimToBudget(out, maxChars);
   return out;
 }
 
@@ -157,7 +186,9 @@ export async function streamMessage(opts) {
   const url = `${normalizeBaseUrl(baseUrl)}/anthropic/v1/messages`;
   const payload = {
     model: model || DEFAULT_MODEL,
-    messages: buildMessages(history),
+    // 搜索时把历史压到更紧：给工具返回的网页内容留出上下文空间，
+    // 否则很容易「搜完了却没正文」或正文被截断
+    messages: buildMessages(history, { maxChars: search ? 100000 : 200000 }),
     stream: true,
     thinking: { type: thinking ? 'enabled' : 'disabled' },
     // 输出不设小上限：不传会用服务端的默认值，深度思考 + 联网搜索很容易把默认额度
