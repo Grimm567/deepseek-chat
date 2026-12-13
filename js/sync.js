@@ -82,17 +82,55 @@ async function decryptText(payload, password) {
   return textDecoder.decode(plain);
 }
 
+/* ------------------------------ 压缩（减小上传体积） ------------------------------ */
+
+const GZIP_MAGIC = [0x1f, 0x8b];
+
+/** gzip 压缩字节；环境不支持时原样返回 */
+async function gzipBytes(bytes) {
+  if (typeof CompressionStream !== 'function') return bytes;
+  try {
+    const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  } catch {
+    return bytes;
+  }
+}
+
+/** 若数据是 gzip 就解压，否则原样返回（兼容旧版本上传的明文 JSON） */
+async function maybeGunzip(bytes) {
+  const isGzip = bytes.length > 2 && bytes[0] === GZIP_MAGIC[0] && bytes[1] === GZIP_MAGIC[1];
+  if (!isGzip) return bytes;
+  if (typeof DecompressionStream !== 'function') {
+    throw new SyncError('数据是压缩包，但当前浏览器不支持解压（请升级系统或换浏览器）');
+  }
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
 /* ------------------------------ GitHub API ------------------------------ */
 
-async function ghFetch(path, token, init) {
-  const res = await fetch(API + path, Object.assign({
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-    },
-  }, init || {}));
-  return res;
+async function ghFetch(path, token, init, timeoutMs = 120000) {
+  // 大文件上传有时会拖到很久：加超时，避免界面永远卡在「正在上传」
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : 0;
+  try {
+    const res = await fetch(API + path, Object.assign({
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+    }, ctrl ? { signal: ctrl.signal } : {}, init || {}));
+    return res;
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new SyncError('请求超时：网络太慢或数据太大（可先清理旧会话再试）');
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function ghError(res, action) {
@@ -138,13 +176,20 @@ export async function pushSync({ token, repo, path, password, sessions, onStep }
   step('打包数据…');
   const plain = JSON.stringify({ v: 1, exportedAt: Date.now(), sessions });
   const payload = password ? await encryptText(plain, password) : { v: 1, encrypted: false, data: plain };
-  const contentB64 = bytesToB64(textEncoder.encode(JSON.stringify(payload)));
+  const rawBytes = textEncoder.encode(JSON.stringify(payload));
+  // 先 gzip 再 base64：图片 dataUrl 是 ASCII，压缩率很高，上传体积能降 60-70%，
+  // 这是「上传数据块」卡住的主要原因
+  const packed = await gzipBytes(rawBytes);
+  const contentB64 = bytesToB64(packed);
+  const packedNote = packed.length < rawBytes.length
+    ? `压缩后 ${(packed.length / 1024 / 1024).toFixed(1)} MB`
+    : `${(rawBytes.length / 1024 / 1024).toFixed(1)} MB`;
 
   const api = (p, init) => ghJson(p, token, Object.assign({ headers: HEADERS_JSON(token) }, init || {}));
 
   // GitHub 的 contents API 对超过 1MB 的文件不支持（会写不进/报错），
   // 数据带图片很容易超限，所以改走 Git Data API：blob -> tree -> commit -> 移动分支。
-  step('上传数据块…');
+  step(`上传数据块（${packedNote}）…`);
   const blob = await api(`/repos/${repo}/git/blobs`, {
     method: 'POST',
     body: JSON.stringify({ content: contentB64, encoding: 'base64' }),
@@ -223,8 +268,12 @@ export async function pullSync({ token, repo, path, password }) {
   if (!rawRes.ok) throw ghError(rawRes, '下载同步数据');
   let payload;
   try {
-    payload = JSON.parse(await rawRes.text());
-  } catch {
+    // 新版本上传的是 gzip 包；旧版本是明文 JSON，这里自动识别
+    const buf = new Uint8Array(await rawRes.arrayBuffer());
+    const plainBytes = await maybeGunzip(buf);
+    payload = JSON.parse(textDecoder.decode(plainBytes));
+  } catch (err) {
+    if (err instanceof SyncError) throw err;
     throw new SyncError('仓库里的文件不是有效的同步数据');
   }
 
