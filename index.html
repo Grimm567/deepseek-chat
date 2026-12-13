@@ -1,8 +1,8 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -12,47 +12,6 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="css/app.css">
-<script>
-  // KaTeX 走 CDN，国内网络下 jsDelivr 经常不可达：按顺序换源。JS 与 CSS 各自重试，
-  // 全挂时渲染器自动降级成等宽文本（不会留下裸的 \( \)。加载成功后触发一次重渲染。
-  (function () {
-    var SOURCES = [
-      'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/',
-      'https://fastly.jsdelivr.net/npm/katex@0.16.11/dist/',
-      'https://unpkg.com/katex@0.16.11/dist/',
-    ];
-    function loadCss(index) {
-      if (index >= SOURCES.length) return;
-      var link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = SOURCES[index] + 'katex.min.css';
-      link.onerror = function () { loadCss(index + 1); };
-      document.head.appendChild(link);
-    }
-    function afterAll() {
-      if (window.__ds && typeof window.__ds.renderAll === 'function') window.__ds.renderAll();
-    }
-    // mhchem：支持 \ce{...} 化学式。加载失败也不影响普通公式，只是化学式降级成文本。
-    function loadMhchem(index) {
-      if (index >= SOURCES.length) { afterAll(); return; }
-      var script = document.createElement('script');
-      script.src = SOURCES[index] + 'contrib/mhchem.min.js';
-      script.onload = afterAll;
-      script.onerror = function () { loadMhchem(index + 1); };
-      document.head.appendChild(script);
-    }
-    function loadJs(index) {
-      if (index >= SOURCES.length) return;
-      var script = document.createElement('script');
-      script.src = SOURCES[index] + 'katex.min.js';
-      script.onload = function () { loadMhchem(index); };
-      script.onerror = function () { loadJs(index + 1); };
-      document.head.appendChild(script);
-    }
-    loadCss(0);
-    loadJs(0);
-  })();
-</script>
 </head>
 <body>
 <div class="app">
@@ -64,12 +23,6 @@
       </svg>
       <input id="searchInput" type="search" placeholder="搜索对话内容..." autocomplete="off">
     </div>
-    <button class="new-chat-btn" id="btnNewSidebar" type="button">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-        <path d="M12 5v14M5 12h14"></path>
-      </svg>
-      开启新对话
-    </button>
     <div class="conv-scroll" id="convScroll"></div>
     <div class="side-foot">
       <button class="side-btn" id="btnSettings">
@@ -92,7 +45,6 @@
         </svg>
       </button>
       <div class="top-title" id="topTitle">新对话</div>
-      <button class="kb-dismiss" id="btnKbDismiss" type="button" aria-label="收起键盘并复位">×</button>
       <button class="round-btn" id="btnSettingsTop" aria-label="设置">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8">
           <circle cx="12" cy="12" r="3"></circle>
@@ -119,16 +71,17 @@
       </div>
 
       <div class="messages" id="messages"></div>
-    </section>
 
-    <footer class="composer-wrap">
       <button class="scroll-bottom" id="btnScrollBottom" aria-label="回到底部" hidden>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
           <path d="M6 9l6 6 6-6"></path>
         </svg>
       </button>
+    </section>
+
+    <footer class="composer-wrap">
       <div class="composer" id="composer">
-        <textarea id="input" rows="1" placeholder="发消息或按住说话" autocomplete="off" enterkeyhint="send"></textarea>
+        <textarea id="input" rows="1" placeholder="发消息或按住说话" autocomplete="off"></textarea>
         <div class="composer-tools">
           <button class="pill" id="btnThink" type="button">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -159,6 +112,7 @@
           </button>
         </div>
       </div>
+      <p class="disclaimer">回答由 AI 生成，仅供参考</p>
     </footer>
   </main>
 
@@ -204,12 +158,6 @@
         <p class="hint">越高回答越发散，越低越确定。深度思考模式下该参数不生效。</p>
 
         <label class="field">
-          <span>输入框底边间距 <b id="gapValue">0</b> px</span>
-          <input id="setGap" type="range" min="0" max="48" step="2" value="0">
-        </label>
-        <p class="hint">调小让输入框更贴近键盘和屏幕底边，调大留出更多余量。</p>
-
-        <label class="field">
           <span>系统提示词（可选）</span>
           <textarea id="setSystem" rows="3" placeholder="例如：回答尽量简洁"></textarea>
         </label>
@@ -223,81 +171,12 @@
           </select>
         </label>
 
-        <label class="field">
-          <span>文字大小 <b id="scaleValue">100%</b></span>
-          <input id="setMsgScale" type="range" min="0.85" max="1.5" step="0.05" value="1">
-        </label>
-        <p class="hint">只影响对话内容的字号，界面控件大小不变。</p>
-
-        <label class="field">
-          <span>强调档位上限 <input id="setBoldValue" type="number" min="1" step="1" value="10"> 个星号</span>
-          <input id="setBoldLimit" type="range" min="2" max="20" step="1" value="10">
-        </label>
-        <p class="hint">AI 用 {档位:文字} 标重点：2 普通加粗、3 小标题、4 大标题，5 以上越大越粗；星号保持标准 Markdown（*斜*、**粗**、***粗斜***）。超过上限的按上限显示，AI 也会按这个上限来写。滑杆范围 2–20，数字框可填任意正整数。</p>
-
-        <label class="field field-switch">
-          <span>启用自定义强调语法</span>
-          <input id="setCustomSyntax" type="checkbox" checked>
-        </label>
-        <p class="hint">关闭后 {档位|颜色:文字} 这类标记不再渲染（原样显示），AI 也不会收到这部分语法说明；星号回到标准 Markdown。</p>
-
-        <label class="field field-switch">
-          <span>自动跟随最新消息</span>
-          <input id="setAutoScroll" type="checkbox" checked>
-        </label>
-        <p class="hint">开启时流式输出会自动滚到底部；往上滑查看历史会自动暂停，滑回底部恢复。</p>
-
-        <label class="field field-switch">
-          <span>生成完成后滚到底部</span>
-          <input id="setAutoScrollEnd" type="checkbox" checked>
-        </label>
-        <p class="hint">一轮回答结束时是否强制回到最新位置（即使中途你翻到了上面）。</p>
-
-        <div class="group">
-          <div class="group-title">消息同步（GitHub 私有仓库）</div>
-          <label class="field">
-            <span>Token</span>
-            <input id="setSyncToken" type="password" placeholder="ghp_… 或 github_pat_…" autocomplete="off">
-          </label>
-          <label class="field">
-            <span>仓库</span>
-            <input id="setSyncRepo" type="text" placeholder="用户名/仓库名" autocomplete="off">
-          </label>
-          <label class="field">
-            <span>文件路径</span>
-            <input id="setSyncPath" type="text" placeholder="sync.json" autocomplete="off">
-          </label>
-          <label class="field">
-            <span>加密密码（建议填写）</span>
-            <input id="setSyncPass" type="password" placeholder="留空则不加密" autocomplete="off">
-          </label>
-          <div class="group-row">
-            <button class="ghost-btn" id="btnSyncPush">上传到仓库</button>
-            <button class="ghost-btn" id="btnSyncPull">从仓库拉取</button>
-          </div>
-
-          <label class="field field-switch">
-            <span>同步时包含图片</span>
-            <input id="setSyncImages" type="checkbox">
-          </label>
-          <label class="field field-switch">
-            <span>自动同步（静默推送）</span>
-            <input id="setAutoSync" type="checkbox" checked>
-          </label>
-          <p class="hint">自动同步：任何修改后静默 5 秒自动推送一次增量，电脑和手机都生效；失败不打扰，连续失败才提示。关闭后只能手动点「上传到仓库」。</p>
-
-          <p class="hint">关闭图片同步后只传文字：体积从几百 MB 降到几 MB。需要图片跨设备时再打开，但数据可能超过 GitHub 单文件 100MB 上限，建议先清理旧会话。</p>
-
-          <p class="hint">Token 只需该仓库的 Contents 读写权限。填写密码后数据在本地加密，仓库里只有密文；两台设备要用同一个密码。</p>
-        </div>
-
         <div class="group">
           <div class="group-title">数据</div>
           <div class="group-row">
             <button class="ghost-btn" id="btnExport">导出全部</button>
             <button class="ghost-btn" id="btnImport">导入官方归档</button>
           </div>
-          <button class="ghost-btn block" id="btnCleanupOld">清理带图的旧会话（3 天未聊）</button>
           <button class="ghost-btn danger block" id="btnClear">清空全部对话</button>
           <p class="hint">导出为官方 <code>export_format_version: 3</code> 的 ZIP，可直接导入 DeepSeek 官方客户端。导入支持官方导出的 ZIP。</p>
         </div>
@@ -306,8 +185,6 @@
           <div class="group-title">安装到主屏幕</div>
           <p class="hint">Safari 打开本页 → 分享 → 添加到主屏幕。安装后数据不会被系统定期清理，界面也没有地址栏。</p>
         </div>
-
-        <p class="hint app-version" id="appVersion">当前版本：0.21</p>
       </div>
       <div class="modal-foot">
         <button class="primary-btn" id="btnSaveSettings">保存</button>
@@ -315,29 +192,9 @@
     </div>
   </div>
 
-  <!-- 清理带图的旧会话：二级弹窗 -->
-  <div class="modal" id="cleanupModal" hidden>
-    <div class="modal-card">
-      <div class="modal-head">
-        <h2>清理带图的旧会话</h2>
-        <button class="icon-btn" id="btnCleanupClose" aria-label="关闭">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <path d="M6 6l12 12M18 6L6 18"></path>
-          </svg>
-        </button>
-      </div>
-      <div class="modal-body" id="cleanupList"></div>
-      <div class="modal-foot cleanup-foot">
-        <button class="ghost-btn" id="btnCleanupAll">全选</button>
-        <button class="ghost-btn danger" id="btnCleanupDelete">删除选中</button>
-      </div>
-    </div>
-  </div>
-
   <div class="toast" id="toast" hidden></div>
 
   <input type="file" id="imageInput" accept="image/*" hidden>
-  <input type="file" id="txtInput" accept=".txt,.json,.md,.markdown,.csv,.tsv,.log,.yaml,.yml,.xml,.html,.js,.ts,.py,.css,.ini,.conf,.sh,.sql,.toml,text/*,application/json" hidden>
   <input type="file" id="archiveInput" accept=".zip,application/zip" hidden>
 </div>
 

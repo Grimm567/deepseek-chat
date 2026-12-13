@@ -1,14 +1,5 @@
 /* DeepSeek 客户端样式：白底 + #4D6BFE，移动优先 */
 
-/* Windows 的系统 emoji 字体不合成国旗，🇨🇳 会显示成两个区域字母 CN。
-   这个字体只覆盖区域指示符（U+1F1E6–1F1FF），用来补国旗；76KB 本地自带，离线可用。 */
-@font-face {
-  font-family: 'Twemoji Country Flags';
-  src: url('../fonts/TwemojiCountryFlags.woff2') format('woff2');
-  unicode-range: U+1F1E6-1F1FF;
-  font-display: swap;
-}
-
 :root {
   --blue: #4d6bfe;
   --blue-soft: #eef3ff;
@@ -47,19 +38,12 @@ html, body {
   height: 100%;
   background: var(--bg);
   color: var(--text);
-  /* 国旗字体排在 Apple Color Emoji 之后（苹果原生更漂亮）、Segoe UI Emoji 之前
-     （Windows 的 Segoe UI Emoji 会把国旗拆成字母）。 */
-  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', 'Microsoft YaHei',
-    'Apple Color Emoji', 'Twemoji Country Flags', 'Segoe UI Emoji', sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', 'Microsoft YaHei', sans-serif;
   font-size: 16px;
   line-height: 1.6;
   overscroll-behavior: none;
-  /* 手机端禁掉双指缩放与双击缩放：允许平移滚动，不允许 zoom */
-  touch-action: pan-x pan-y;
 }
 
-/* 页面整体禁止横向滚动：大字体档位、长链接、宽列表都不该把页面拖出屏幕左右 */
-html, body { overflow-x: hidden; }
 body { overflow: hidden; }
 
 .app {
@@ -71,12 +55,10 @@ body { overflow: hidden; }
   height: 100vh;
   height: 100dvh;
   height: var(--vvh, 100dvh);
-  /* 只有键盘把可视区整体上移时才做位移（JS 切 app-shifted 类）。
-     常驻 transform 会让整个应用变成合成层，iOS 里输入框的长按选字会明显发卡。 */
+  /* 键盘弹起时 visualViewport 可能整体上移，靠 offsetTop 把内容顶回正确位置 */
+  transform: translateY(var(--vvy, 0px));
   overflow: hidden;
 }
-
-html.app-shifted .app { transform: translateY(var(--vvy, 0px)); }
 
 /* ------------------------------ 侧栏 ------------------------------ */
 
@@ -89,11 +71,8 @@ html.app-shifted .app { transform: translateY(var(--vvy, 0px)); }
   z-index: 40;
   display: flex;
   flex-direction: column;
-  /* --drawer-p 由滑动跟手写入：0 = 完全收起，1 = 完全展开。
-     用 100%（而不是 102%）是为了让位移与手指严格同比：侧栏右边缘始终贴着主内容左边缘，
-     不会在拖动过程中出现 2% 的错位漂移。 */
-  transform: translateX(calc((var(--drawer-p, 0) - 1) * 100%));
-  transition: transform var(--drawer-ms, .26s) cubic-bezier(.32, .72, 0, 1);
+  transform: translateX(-102%);
+  transition: transform .26s cubic-bezier(.32, .72, 0, 1);
   border-right: 1px solid var(--line);
   padding-top: env(safe-area-inset-top, 0px);
 }
@@ -123,33 +102,10 @@ html.app-shifted .app { transform: translateY(var(--vvy, 0px)); }
 
 .side-search input::placeholder { color: var(--text-3); }
 
-/* 桌面端侧栏顶部的「开启新对话」按钮（移动端用顶栏的 +） */
-.new-chat-btn {
-  display: none;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  margin: 0 12px 10px;
-  padding: 10px 14px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--panel);
-  color: var(--text);
-  font-size: 14px;
-  cursor: pointer;
-  transition: background .15s, border-color .15s;
-}
-
-.new-chat-btn:hover {
-  background: var(--bg-soft);
-  border-color: var(--blue);
-}
-
-.new-chat-btn:active { background: var(--bg-soft); }
-
 .conv-scroll {
   flex: 1;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding: 0 8px 12px;
 }
 
@@ -157,56 +113,6 @@ html.app-shifted .app { transform: translateY(var(--vvy, 0px)); }
   padding: 14px 10px 6px;
   font-size: 12px;
   color: var(--text-2);
-}
-
-/* 搜索结果里的消息命中项 */
-.conv-hit {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  width: 100%;
-  padding: 5px 12px 5px 24px;
-  border: 0;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.conv-hit:active { background: var(--bg-soft); }
-
-.conv-hit-who {
-  flex: none;
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: var(--bg-soft);
-  color: var(--text-3);
-  font-size: 11px;
-}
-
-.conv-hit-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 未闭合代码块的占位提示（等闭合再渲染，避免半成品代码块每帧重建） */
-.md-pending {
-  color: var(--text-3);
-  font-size: 13px;
-  padding: 6px 2px;
-}
-
-/* 跳转到某条消息时的高亮闪烁 */
-.msg-flash {
-  border-radius: 12px;
-  animation: msgFlash 1.5s ease;
-}
-
-@keyframes msgFlash {
-  0%, 25% { background: rgba(77, 107, 254, .16); }
-  100% { background: transparent; }
 }
 
 .conv {
@@ -344,32 +250,12 @@ html.app-shifted .app { transform: translateY(var(--vvy, 0px)); }
   inset: 0;
   background: rgba(0, 0, 0, .28);
   z-index: 35;
-  opacity: var(--drawer-p, 0);
+  opacity: 0;
   pointer-events: none;
-  transition: opacity var(--drawer-ms, .26s);
+  transition: opacity .26s;
 }
 
 .scrim.open { opacity: 1; pointer-events: auto; }
-
-/* 手指拖动期间必须关掉过渡，否则位移会滞后于手指 */
-html.drawer-dragging .sidebar,
-html.drawer-dragging .scrim,
-html.drawer-dragging .main { transition: none; }
-
-/* 从「已打开」状态往回拖时，.sidebar.open 的 translateX(0) 会压住变量公式，
-   这里用更高特异性把它还原成跟手位移 */
-html.drawer-dragging .sidebar {
-  transform: translateX(calc((var(--drawer-p, 0) - 1) * 100%));
-}
-
-/* 拖动/打开期间：提前提升合成层，并用 contain 限制重绘范围。
-   长会话里 .main 有几千个节点，不提前提层的话每帧都在整块重新栅格化，
-   手机端表现就是「上下滑很顺、左右拖抽屉巨卡」。 */
-html.drawer-on .main,
-html.drawer-on .sidebar {
-  will-change: transform;
-  contain: paint;
-}
 
 /* ------------------------------ 主区 ------------------------------ */
 
@@ -380,14 +266,6 @@ html.drawer-on .sidebar {
   min-width: 0;
   position: relative;
   padding-top: env(safe-area-inset-top, 0px);
-  transition: transform var(--drawer-ms, .26s) cubic-bezier(.32, .72, 0, 1);
-}
-
-/* 抽屉跟手只在真正拉抽屉时给 .main 加 transform。
-   常驻 transform 会让 .main 变成合成层，iOS 在合成层里绘制文本选区会出问题：
-   框选框不可见、滚动时闪烁、停下才出现。 */
-html.drawer-on .main {
-  transform: translateX(calc(var(--drawer-p, 0) * min(82vw, 320px)));
 }
 
 .topbar {
@@ -427,14 +305,9 @@ html.drawer-on .main {
 .chat {
   flex: 1;
   overflow-y: auto;
-  /* 横向不滚动：内容溢出时宁可换行，也不要让整页左右滑 */
-  overflow-x: hidden;
-  /* 不再写 -webkit-overflow-scrolling: touch：iOS 13+ 它是废弃属性，
-     和 position: fixed 的容器叠加时反而会掉帧、快速滑动露出白块 */
+  -webkit-overflow-scrolling: touch;
   padding: 8px 16px 16px;
   scroll-behavior: smooth;
-  /* 回到底部按钮相对聊天区定位，始终贴在输入框上方，不被键盘/多行输入框挡住 */
-  position: relative;
 }
 
 /* ------------------------------ 欢迎页 ------------------------------ */
@@ -463,7 +336,7 @@ html.drawer-on .main {
 
 .messages { display: flex; flex-direction: column; gap: 22px; padding-bottom: 8px; }
 
-.msg { display: flex; flex-direction: column; max-width: 100%; position: relative; }
+.msg { display: flex; flex-direction: column; max-width: 100%; }
 
 .msg.user { align-items: flex-end; }
 
@@ -480,13 +353,7 @@ html.drawer-on .main {
 
 .msg.assistant { align-items: stretch; }
 
-.msg .md {
-  word-break: break-word;
-  /* 大字体档位 / 长英文 / URL 一律强制换行，避免横向溢出 */
-  overflow-wrap: anywhere;
-  /* 对话内容字号由设置里的「文字大小」控制 */
-  font-size: calc(16px * var(--msg-scale, 1));
-}
+.msg .md { word-break: break-word; }
 
 .msg .md > *:first-child { margin-top: 0; }
 .msg .md > *:last-child { margin-bottom: 0; }
@@ -596,42 +463,10 @@ html.drawer-on .main {
   gap: 5px;
 }
 
-/* 标题行兼作折叠开关：默认收起，点一下展开 */
-.sources > summary {
-  list-style: none;
-  cursor: pointer;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-tap-highlight-color: transparent;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 2px;
-}
-
-.sources > summary::-webkit-details-marker { display: none; }
-.sources > summary::marker { content: ''; }
-
-/* 显式收起：details 上加了 flex，个别浏览器不靠 UA 样式隐藏内容 */
-.sources:not([open]) > *:not(summary) { display: none; }
-
-.sources > summary::before {
-  content: '';
-  width: 0;
-  height: 0;
-  border-left: 5px solid currentColor;
-  border-top: 4px solid transparent;
-  border-bottom: 4px solid transparent;
-  transition: transform .15s ease;
-  flex: none;
-}
-
-.sources[open] > summary::before { transform: rotate(90deg); }
-.sources > summary:active { color: var(--text-2); }
-
 .sources-title {
   font-size: 12px;
   color: var(--text-3);
+  margin-bottom: 2px;
 }
 
 .source-item {
@@ -694,252 +529,12 @@ html.drawer-on .main {
 
 .act:active { background: var(--bg-soft); }
 
-/* 桌面端：鼠标悬停消息时，在消息下方浮出「复制 / 修改」图标 */
-/* 判定范围 = 消息本体 + 下方按钮那一整行（透明扩展区），见 hover-zone */
-.hover-zone {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -36px;
-  height: 36px;
-}
-
-.hover-actions {
-  position: absolute;
-  left: 0;
-  bottom: -34px;
-  display: flex;
-  gap: 2px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity .12s;
-  z-index: 6;
-}
-
-.msg.user .hover-actions { left: auto; right: 0; }
-
-.hover-actions .hact {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-2);
-  cursor: pointer;
-}
-
-.hover-actions .hact:hover { background: var(--bg-soft); color: var(--text); }
-
-@media (hover: hover) {
-  .msg:hover .hover-actions { opacity: 1; pointer-events: auto; }
-}
-
-/* 桌面端用悬停菜单代替常驻操作行 */
-html[data-device="desktop"] .msg-actions { display: none; }
-
-/* 就地编辑：消息变成带蓝色边框的编辑框 */
-.msg-editor {
-  width: 100%;
-  max-width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px 8px;
-  border: 1px solid var(--blue);
-  border-radius: 18px;
-  background: var(--panel);
-  box-shadow: 0 0 0 3px rgba(77, 107, 254, .07);
-}
-
-.msg-editor-images { display: flex; gap: 8px; flex-wrap: wrap; }
-
-.msg-editor-image { position: relative; width: 64px; height: 64px; }
-
-.msg-editor-image img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  border-radius: 10px;
-  display: block;
-}
-
-.msg-editor-image .img-del {
-  position: absolute;
-  top: -6px;
-  right: -6px;
-  width: 18px;
-  height: 18px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, .62);
-  color: #fff;
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.msg-editor-text {
-  width: 100%;
-  border: 0;
-  outline: 0;
-  resize: none;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  line-height: 1.5;
-  min-height: 46px;
-  max-height: 240px;
-  overflow-y: auto;
-}
-
-.msg-editor-bar { display: flex; align-items: center; gap: 8px; }
-
-.msg-editor-bar .attach-btn {
-  margin-right: auto;
-  border: 0;
-  background: transparent;
-  color: var(--text-2);
-  cursor: pointer;
-  padding: 6px;
-  border-radius: 8px;
-}
-
-.msg-editor-bar .attach-btn:hover { background: var(--bg-soft); }
-
-.msg-editor-bar .ghost-btn,
-.msg-editor-bar .primary-btn {
-  padding: 7px 16px;
-  font-size: 13px;
-}
-
-/* 桌面端拖拽：拖到输入区 / 编辑框上时高亮 */
-.composer-wrap.drop-active,
-.msg-editor.drop-active {
-  outline: 2px dashed var(--blue);
-  outline-offset: -2px;
-}
-
-/* 把文件拖进聊天区时的整屏提示（拖到修改框时不出现，只在修改框上高亮） */
-.drop-hint {
-  position: fixed;
-  inset: 0;
-  z-index: 90;
-  display: grid;
-  place-items: center;
-  background: rgba(128, 128, 128, .14);
-  backdrop-filter: blur(3px);
-  /* 不能吃拖拽事件，否则遮罩会成为 drop 的目标 */
-  pointer-events: none;
-}
-
-.drop-hint-card {
-  padding: 22px 26px;
-  border-radius: 18px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  box-shadow: 0 14px 40px rgba(0, 0, 0, .18);
-  text-align: center;
-  max-width: 78vw;
-}
-
-.drop-hint-text { font-size: 17px; color: var(--text); }
-
-.drop-hint-sub {
-  margin-top: 6px;
-  font-size: 13px;
-  color: var(--text-3);
-}
-
-/* 图片查看器 */
-.img-viewer {
-  position: fixed;
-  inset: 0;
-  z-index: 120;
-  background: rgba(0, 0, 0, .92);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-}
-
-.img-viewer-img {
-  max-width: 94vw;
-  max-height: 88vh;
-  object-fit: contain;
-  border-radius: 8px;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.img-viewer-close {
-  position: absolute;
-  top: 14px;
-  right: 14px;
-  width: 38px;
-  height: 38px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, .18);
-  color: #fff;
-  font-size: 20px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.img-viewer-nav {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 42px;
-  height: 42px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, .18);
-  color: #fff;
-  font-size: 20px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.img-viewer-prev { left: 14px; }
-.img-viewer-next { right: 14px; }
-
-/* 发现新版本时的底部提示条 */
-.update-bar {
-  position: fixed;
-  left: 50%;
-  bottom: calc(20px + var(--safe-bottom, 0px));
-  transform: translateX(-50%);
-  z-index: 90;
-  padding: 9px 18px;
-  border-radius: 999px;
-  background: var(--blue);
-  color: #fff;
-  font-size: 13px;
-  cursor: pointer;
-  box-shadow: 0 8px 24px rgba(77, 107, 254, .35);
-}
-
 .scroll-bottom {
   position: absolute;
   right: 16px;
-  /* 挂在输入框容器上，永远停在输入框正上方：不再依赖 JS 测量的 --composer-h。
-     那个变量由 ResizeObserver 更新，键盘动画期间 iOS 会延后回调，旧方案里
-     变量一滞后按钮就会掉进输入框、只露半截。 */
-  bottom: 100%;
-  /* 容器本身有 8px 上内边距，这里补足到与输入框保持 12px 间距 */
-  margin-bottom: 4px;
-  z-index: 3;
-  width: 42px;
-  height: 42px;
+  bottom: 118px;
+  width: 36px;
+  height: 36px;
   display: grid;
   place-items: center;
   border: 1px solid var(--line);
@@ -950,60 +545,11 @@ html[data-device="desktop"] .msg-actions { display: none; }
   cursor: pointer;
 }
 
-.scroll-bottom svg { width: 20px; height: 20px; }
-
 /* ------------------------------ 输入区 ------------------------------ */
-
-/* 「正在修改」提示条：输入框上方的灰色横条 */
-.edit-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-  padding: 5px 10px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--bg-soft);
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-.edit-bar-cancel {
-  padding: 2px 6px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--blue);
-  font: inherit;
-  cursor: pointer;
-}
-
-.edit-bar-cancel:active { opacity: .7; }
-
-/* 顶栏、设置按钮左边的「强制复位」按钮：任何时候都显示。
-   键盘没弹时点它没有副作用，只会强制重算一次布局。 */
-.kb-dismiss {
-  display: grid;
-  width: 36px;
-  height: 36px;
-  flex-shrink: 0;
-  place-items: center;
-  border: 0;
-  border-radius: 50%;
-  background: var(--bg-soft);
-  color: var(--text-2);
-  font-size: 20px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.kb-dismiss:active { transform: scale(.94); }
 
 .composer-wrap {
   flex-shrink: 0;
-  padding: 8px 14px calc(var(--composer-gap, 4px) + var(--safe-bottom));
+  padding: 8px 14px calc(12px + var(--safe-bottom));
   background: var(--bg);
   position: relative;
   z-index: 2;
@@ -1014,7 +560,7 @@ html[data-device="desktop"] .msg-actions { display: none; }
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--panel);
-  padding: 8px 12px 5px;
+  padding: 10px 12px 8px;
   box-shadow: 0 2px 12px rgba(20, 30, 60, .05);
 }
 
@@ -1071,30 +617,6 @@ html[data-device="desktop"] .msg-actions { display: none; }
   background: var(--panel);
   color: var(--text);
   cursor: pointer;
-}
-
-/* 每条回答的请求计时（首字 / 生成 / 吞吐），小字灰色 */
-.msg-timing {
-  margin-top: 6px;
-  font-size: 11px;
-  line-height: 1.4;
-  color: var(--text-3);
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.msg-timing + .msg-actions { margin-top: 2px; }
-
-/* 截断/空正文提示条 */
-.msg-note {
-  margin-top: 6px;
-  padding: 6px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--bg-soft);
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 1.5;
 }
 
 .send-btn {
@@ -1157,50 +679,21 @@ html[data-device="desktop"] .msg-actions { display: none; }
   cursor: pointer;
 }
 
-/* txt 附件方块：长方形，显示文件名 */
-.draft-file {
-  position: relative;
-  flex-shrink: 0;
-  width: 132px;
-  height: 56px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 2px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--bg-soft);
-  cursor: pointer;
-  overflow: hidden;
-}
-
-.draft-file:hover { border-color: var(--blue); }
-
-.draft-file-name {
-  font-size: 12px;
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.draft-file-size {
-  font-size: 10px;
+.disclaimer {
+  margin: 6px 0 0;
+  text-align: center;
+  font-size: 11px;
   color: var(--text-3);
 }
 
-.msg-files {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 8px;
+/* 键盘弹起：去掉安全区留白和说明文字，让输入框直接贴住键盘 */
+html.kb-open .composer-wrap {
+  padding-bottom: 6px;
+  padding-top: 4px;
 }
 
-/* 键盘弹起：去掉安全区留白，让输入框直接贴住键盘 */
-html.kb-open .composer-wrap {
-  padding-bottom: var(--composer-gap, 0px);
-  padding-top: 4px;
+html.kb-open .disclaimer {
+  display: none;
 }
 
 html.kb-open .chat {
@@ -1262,8 +755,6 @@ html.kb-open .chat {
   justify-content: center;
   opacity: 0;
   transition: opacity .18s;
-  /* 键盘弹起时由 JS 写入 --kb，弹层底部让出键盘高度，页面本身不上移 */
-  padding-bottom: var(--kb, 0px);
 }
 
 .modal.open { opacity: 1; }
@@ -1272,7 +763,6 @@ html.kb-open .chat {
   width: 100%;
   max-width: 520px;
   max-height: 92vh;
-  max-height: min(92vh, calc(100dvh - var(--kb, 0px) - 8px));
   background: var(--panel);
   border-radius: 20px 20px 0 0;
   display: flex;
@@ -1308,60 +798,13 @@ html.kb-open .chat {
 .modal-body {
   padding: 16px 18px;
   overflow-y: auto;
-  /* 键盘让出空间后卡片变矮，正文负责滚动，保证输入框能滚进可视区 */
-  flex: 1 1 auto;
-  min-height: 0;
+  -webkit-overflow-scrolling: touch;
 }
 
 .modal-foot {
   padding: 12px 18px calc(12px + var(--safe-bottom));
   border-top: 1px solid var(--line);
 }
-
-/* 清理带图旧会话：列表行 */
-.cleanup-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 2px;
-  border-bottom: 1px solid var(--line);
-  cursor: pointer;
-}
-
-.cleanup-row:last-child { border-bottom: 0; }
-
-.cleanup-row input {
-  margin-top: 3px;
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-}
-
-.cleanup-info { flex: 1; min-width: 0; }
-
-.cleanup-title {
-  font-size: 14px;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cleanup-meta {
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--text-3);
-}
-
-.cleanup-empty {
-  padding: 24px 0;
-  text-align: center;
-  font-size: 13px;
-  color: var(--text-3);
-}
-
-.cleanup-foot { display: flex; gap: 10px; }
-.cleanup-foot .ghost-btn { flex: 1; }
 
 .field { display: block; margin-bottom: 14px; }
 
@@ -1370,20 +813,6 @@ html.kb-open .chat {
   font-size: 13px;
   color: var(--text-2);
   margin-bottom: 6px;
-}
-
-/* 设置标签里内嵌的数字输入（如强调档位上限）：小尺寸、居中 */
-.field > span input[type="number"] {
-  width: 58px;
-  margin: 0 2px;
-  padding: 2px 6px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--panel);
-  color: var(--text);
-  font: inherit;
-  font-size: 14px;
-  text-align: center;
 }
 
 .field input,
@@ -1405,39 +834,10 @@ html.kb-open .chat {
 .field input:focus,
 .field textarea:focus { border-color: var(--blue); }
 
-/* 开关型设置项：标题在左、勾选框在右 */
-.field-switch {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.field-switch > span { margin-bottom: 0; }
-
-.field-switch input[type="checkbox"] {
-  width: 20px;
-  height: 20px;
-  flex: 0 0 auto;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  accent-color: var(--blue);
-  cursor: pointer;
-}
-
 .hint {
   margin: -6px 0 14px;
   font-size: 12px;
   line-height: 1.55;
-  color: var(--text-3);
-}
-
-/* 设置面板底部的版本号：用来核对手机端跑的是不是最新代码 */
-.hint.app-version {
-  margin: 14px 0 4px;
-  text-align: center;
   color: var(--text-3);
 }
 
@@ -1514,9 +914,8 @@ html.kb-open .chat {
 .md h2 { font-size: 19px; }
 .md h3 { font-size: 17px; }
 .md h4 { font-size: 16px; }
-/* 列表缩进和间距用 em：跟着字号缩放，大字体档位下不会挤在一起 */
-.md ul, .md ol { margin: 0 0 .6em; padding-left: 1.4em; }
-.md li { margin: .25em 0; overflow-wrap: anywhere; }
+.md ul, .md ol { margin: 0 0 10px; padding-left: 22px; }
+.md li { margin: 4px 0; }
 .md blockquote {
   margin: 0 0 10px;
   padding: 2px 0 2px 12px;
@@ -1542,25 +941,6 @@ html.kb-open .chat {
   background: var(--bg-soft);
 }
 
-/* 模型偶尔输出 HTML <details> 时，渲染器会转成这种折叠块 */
-.md-details {
-  margin: 10px 0;
-  padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--bg-soft);
-}
-
-.md-details > summary {
-  cursor: pointer;
-  font-size: 14px;
-  color: var(--text-2);
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.md-details-body { margin-top: 8px; }
-
 .md .code-bar {
   display: flex;
   align-items: center;
@@ -1568,7 +948,8 @@ html.kb-open .chat {
   padding: 7px 12px;
   font-size: 12px;
   color: var(--text-2);
-  border-bottom: 1px solid var(--line);}
+  border-bottom: 1px solid var(--line);
+}
 
 .md .code-copy {
   border: 0;
@@ -1592,133 +973,8 @@ html.kb-open .chat {
   white-space: pre;
 }
 
-/* 加粗三档：****大标题**** / ***小标题*** / **普通加粗** */
-.md .tier-lg { font-size: 1.35em; line-height: 1.35; font-weight: 900; }
-.md .tier-md { font-size: 1.15em; font-weight: 800; }
-
-/* 5 档以上：字号随档位一起变大，描边封顶在 0.6px（否则高档次位会糊成一团黑块） */
-.md strong.tier {
-  font-weight: 900;
-  /* 4 档是 1.35em，从 5 档 1.4em 起每档 +0.05em，但最多 2.4em：
-     不封顶的话 AI 写个 {800:字} 就会算出 41em 的巨字，把整页撑爆 */
-  /* 行高给到 1.5，给带底色的 inline 元素留出上下空间，避免背景溢出压到相邻行 */
-  font-size: min(2.4em, calc(1.15em + var(--tier) * .05em));
-  line-height: 1.5;
-  --stroke: min(.6px, calc(var(--tier) * .06px));
-  text-shadow:
-    var(--stroke) 0 currentColor,
-    calc(var(--stroke) * -1) 0 currentColor;
-}
-
-/* AI 自定义标记的附属样式（颜色走内联，这里只管几何） */
-.md .md-tag-bg {
-  /* 上下内边距 .15em：小于行高留白的一半，普通字号和大字档位都不会溢出；
-     封顶 6px 防止极端档位把背景撑成色砖 */
-  padding: min(.15em, 6px) 3px;
-  border-radius: 4px;
-}
-
-.md .md-tag-border { -webkit-text-stroke-width: .5px; }
-
-.md .md-tag-box {
-  padding: .08em 6px;
-  margin: 0 1px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  /* 盒子带边框，也受行盒高度限制，行高已在 strong.tier 里放宽 */
-}
-
-/* 任务列表语法（- [ ] / - [x]）：按普通列表渲染，已完成项只做淡化划线，
-   不放可点击的勾选框 —— 对话场景里勾选没有任何实际对象可对应 */
-.md .task-done { color: var(--text-3); text-decoration: line-through; }
-
-/* 脚注 */
-.md .fn-ref { font-size: .75em; vertical-align: super; }
-.md .footnotes {
-  margin-top: 14px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
-  font-size: 13px;
-  color: var(--text-2);
-}
-.md .footnotes ol { margin: 6px 0 0; padding-left: 20px; }
-
-/* KaTeX 未加载时的降级显示 */
-.md .math-raw { color: var(--text-2); }
-
-/* iOS：长按消息时禁止系统文本选择/长按菜单，改由 App 自己的长按菜单处理。
-   只作用于消息内容，输入框和设置面板仍可正常选中复制。 */
-/* iOS：按钮、图片、代码块工具栏继续禁止系统选择/长按菜单，免得长按选中「复制」按钮；
-   但消息正文必须允许选择，否则只能整条复制、没法框选某一段。
-   正文可选后，长按正文会触发系统的文本选择，App 自己的长按菜单会自动退让（见 bindLongPress）。 */
-@media (hover: none) {
-  .msg .md,
-  .msg .bubble-text,
-  .msg .think-body,
-  .msg .code,
-  .msg .code code,
-  .msg img,
-  .msg-actions,
-  .msg .act,
-  .md .code-bar,
-  .sheet,
-  .sheet-item {
-    -webkit-user-select: none;
-    -webkit-touch-callout: none;
-    user-select: none;
-  }
-
-  /* 输入框与修改框里的文字必须能长按框选（.msg-editor 之前被整块禁选，
-     长按还会和系统手势打架，表现为卡顿） */
-  .composer textarea,
-  .msg-editor textarea {
-    -webkit-user-select: text;
-    -webkit-touch-callout: default;
-    user-select: text;
-    touch-action: auto;
-  }
-
-  .msg-editor button {
-    -webkit-user-select: none;
-    user-select: none;
-  }
-}
-
-/* 手机端长按后贴着手指弹出的菜单 */
-.float-menu {
-  position: fixed;
-  left: 0;
-  top: 0;
-  z-index: 80;
-  min-width: 160px;
-  padding: 6px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: 0 12px 34px rgba(0, 0, 0, .2);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.float-item {
-  display: flex;
-  align-items: center;
-  padding: 11px 12px;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font-size: 15px;
-  text-align: left;
-  border-radius: 10px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.float-item:active { background: var(--bg-soft); }
-.float-item.danger { color: var(--danger); }
-
-.tk-k { color: #7c4dff; }.tk-s { color: #2e7d32; }
+.tk-k { color: #7c4dff; }
+.tk-s { color: #2e7d32; }
 .tk-c { color: var(--text-3); font-style: italic; }
 .tk-n { color: #b26a00; }
 
@@ -1750,138 +1006,10 @@ html[data-theme='dark'] .tk-n { color: #ffb74d; }
     width: 272px;
     max-width: none;
   }
-  /* 桌面端「新对话」挪到侧栏顶部，顶栏的 + 隐藏 */
-  .new-chat-btn { display: flex; }
-  #btnNew { display: none; }
   .scrim { display: none; }
   .main { max-width: 860px; margin: 0 auto; }
-  /* 桌面端「回到底部」按钮放大 */
-  .scroll-bottom {
-    right: 24px;
-    bottom: 100%;
-    margin-bottom: 8px;
-    width: 48px;
-    height: 48px;
-  }
-  .scroll-bottom svg { width: 22px; height: 22px; }
   .modal { align-items: center; }
   .modal-card { border-radius: 20px; }
   .sheet { align-items: center; justify-content: center; }
   .sheet-panel { width: 420px; border-radius: 18px; }
-}
-
-/* iOS 在聚焦 font-size < 16px 的输入框时会强制把整页放大，且无视 viewport 的
-   user-scalable=no。手机端把这些输入框统一提到 16px，桌面端维持紧凑字号。 */
-@media (hover: none) {
-  .side-search input { font-size: 16px; }
-  .field input,
-  .field textarea,
-  .field select { font-size: 16px; }
-}
-
-/* --------------------------- 右侧消息导航（桌面宽屏） --------------------------- */
-/* 每条用户提问对应一个刻度；hover 出二级菜单，点击跳到那条消息。
-   刻度间距按消息条数自动压缩，条数多时也不会顶出屏幕。 */
-
-.msg-nav {
-  position: fixed;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  /* 整条右边缘都是热区：不必精确点到刻度上也能唤出菜单 */
-  width: 40px;
-  z-index: 30;
-  display: none;
-  align-items: center;
-  justify-content: flex-end;
-}
-
-/* 只在桌面端、且窗口够宽时出现 */
-html[data-device="desktop"] .msg-nav { display: flex; }
-html[data-device="desktop"] .msg-nav.empty { display: none; }
-
-@media (max-width: 1024px) {
-  html[data-device="desktop"] .msg-nav { display: none; }
-}
-
-.msg-nav-track {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  /* 间距按消息条数压缩，保证整列不超出屏幕：留出 2px 给刻度本身 */
-  gap: clamp(1px, calc(62vh / var(--nav-count, 10) - 2px), 8px);
-  padding: 10px 6px;
-  max-height: 62vh;
-  /* 极端情况下（几百条消息）也绝不超出屏幕：裁掉而不是撑出视口 */
-  overflow: hidden;
-}
-
-.msg-nav-tick {
-  width: 12px;
-  height: 2px;
-  padding: 0;
-  border: 0;
-  border-radius: 2px;
-  background: var(--text-3);
-  opacity: .5;
-  cursor: pointer;
-  transition: width .15s, background .15s, opacity .15s;
-}
-
-.msg-nav-tick:hover { opacity: .9; }
-.msg-nav-tick.active { width: 20px; background: var(--blue); opacity: 1; }
-
-.msg-nav-pop {
-  position: absolute;
-  right: 26px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 270px;
-  max-height: 62vh;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 8px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  box-shadow: 0 12px 34px rgba(0, 0, 0, .16);
-}
-
-.msg-nav-item {
-  position: relative;
-  display: block;
-  width: 100%;
-  padding: 7px 9px 7px 20px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-3);
-  font-size: 13px;
-  line-height: 1.5;
-  text-align: left;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-/* 鼠标悬停：灰底 */
-.msg-nav-item:hover {
-  background: var(--bg-soft);
-  color: var(--text);
-}
-
-/* 当前所在位置：左侧一个蓝点，不再用底色，免得和悬停混在一起 */
-.msg-nav-item.active { color: var(--text); }
-
-.msg-nav-item.active::before {
-  content: '';
-  position: absolute;
-  left: 8px;
-  top: 50%;
-  margin-top: -3px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--blue);
 }
