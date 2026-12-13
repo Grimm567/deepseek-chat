@@ -2,7 +2,7 @@ import { renderMarkdown, renderBlocks, setBoldLimit, setCustomSyntax } from './m
 import { streamMessage, verifyKey, ApiError, DEFAULT_BASE_URL, DEFAULT_MODEL } from './api.js';
 import * as db from './db.js';
 import { exportArchive, importArchive } from './backup.js';
-import { pushSync, pullSync, mergeSessions } from './sync.js';
+import { pushIncremental, pullIncremental, mergeSessions } from './sync.js';
 
 /* ------------------------------ 设置 ------------------------------ */
 
@@ -30,6 +30,10 @@ const DEFAULTS = {
   syncRepo: '',
   syncPath: 'sync.json',
   syncPass: '',
+  // 同步时是否包含图片：默认关闭，只同步文字（数据带图片很容易超过 GitHub 单文件 100MB 上限）
+  syncImages: false,
+  // 自动同步：任何修改都在几秒后自动推送一次增量（电脑和手机都生效）
+  autoSync: true,
 };
 
 function loadSettings() {
@@ -312,6 +316,8 @@ function touchSession(session) {
 
 function persist(session) {
   db.putSession(session).catch(() => toast('本地保存失败，可能是存储空间不足'));
+  // 任何修改都排一次自动同步（防抖在 scheduleAutoSync 里）
+  scheduleAutoSync();
 }
 
 /* ------------------------------ 草稿 ------------------------------ */
@@ -541,6 +547,7 @@ async function deleteSelected() {
   if (ids.includes(state.currentId)) state.currentId = null;
   exitSelectMode();
   renderAll();
+  scheduleAutoSync();
   toast(`已删除 ${ids.length} 个对话`);
 }
 
@@ -584,6 +591,7 @@ function openSessionMenu(session) {
         state.sessions = state.sessions.filter((s) => s.id !== session.id);
         if (state.currentId === session.id) state.currentId = null;
         renderAll();
+        scheduleAutoSync();
       },
     },
   ];
@@ -2682,6 +2690,10 @@ function openSettings() {
     if (syncPath) syncPath.value = state.settings.syncPath || 'sync.json';
     const syncPass = document.getElementById('setSyncPass');
     if (syncPass) syncPass.value = state.settings.syncPass || '';
+    const syncImages = document.getElementById('setSyncImages');
+    if (syncImages) syncImages.checked = !!state.settings.syncImages;
+    const autoSync = document.getElementById('setAutoSync');
+    if (autoSync) autoSync.checked = state.settings.autoSync !== false;
   } catch (err) {
     console.error('填充设置失败', err);
   }
@@ -2727,6 +2739,8 @@ async function saveSettingsFromForm() {
     syncRepo: $('setSyncRepo').value.trim(),
     syncPath: $('setSyncPath').value.trim() || 'sync.json',
     syncPass: $('setSyncPass').value,
+    syncImages: !!($('setSyncImages') && $('setSyncImages').checked),
+    autoSync: !!($('setAutoSync') && $('setAutoSync').checked),
   });
   saveSettings();
   applyTheme();
@@ -2785,11 +2799,13 @@ function syncConfig() {
     return node ? (node.value || '').trim() || fallback : fallback;
   };
   const password = document.getElementById('setSyncPass');
+  const images = document.getElementById('setSyncImages');
   return {
     token: value('setSyncToken', ''),
     repo: value('setSyncRepo', ''),
     path: value('setSyncPath', 'sync.json'),
     password: password ? password.value : '',
+    includeImages: !!(images && images.checked),
   };
 }
 
@@ -2811,17 +2827,68 @@ async function doSyncPush() {
   rememberSyncConfig(cfg);
   try {
     toast('正在上传（打包数据）…', 8000);
-    const result = await pushSync(Object.assign({ sessions: state.sessions }, cfg, {
+    const sessions = cfg.includeImages ? state.sessions : stripSessionImages(state.sessions);
+    const result = await pushIncremental(Object.assign({ sessions }, cfg, {
       // 每一步都更新提示：卡在哪一步、失败在哪一步，一眼能看出来
       onStep: (msg) => toast('正在上传（' + msg.replace(/…$/, '') + '）…', 8000),
     }));
+    if (result.skipped) {
+      toast('没有变化，不需要上传', 3000);
+      return;
+    }
     const sizeText = result.bytes >= 1024 * 1024
       ? (result.bytes / (1024 * 1024)).toFixed(1) + ' MB'
       : Math.max(1, Math.round(result.bytes / 1024)) + ' KB';
-    // 带上大小：如果这里显示 0 KB 或很小，说明写入内容有问题，不用瞎猜
-    toast(`已上传 ${result.sessions} 个会话（${sizeText}，${result.encrypted ? '已加密' : '未加密'}）`, 6000);
+    toast(`已上传 ${result.changed} 个会话文件（${sizeText}）${cfg.includeImages ? '' : ' · 不含图片'}`, 6000);
   } catch (err) {
     toast('上传失败：' + (err.message || err), 8000);
+  }
+}
+
+/** 同步时剥离图片：只保留文字，体积能小一到两个数量级 */
+function stripSessionImages(sessions) {
+  return (sessions || []).map((session) => {
+    const messages = (session.messages || []).map((m) => {
+      if (!Array.isArray(m.images) || !m.images.length) return m;
+      return Object.assign({}, m, { images: [], imagesStripped: true });
+    });
+    return Object.assign({}, session, { messages });
+  });
+}
+
+/* ------------------------------ 自动同步 ------------------------------ */
+
+let autoSyncTimer = 0;
+let autoSyncBusy = false;
+let autoSyncFails = 0;
+
+/** 任何修改之后调用：静默 5 秒后推一次增量（期间再改会重新计时） */
+function scheduleAutoSync() {
+  if (!state.settings.autoSync) return;
+  const cfg = syncConfig();
+  if (!cfg.token || !cfg.repo) return;
+  clearTimeout(autoSyncTimer);
+  autoSyncTimer = setTimeout(runAutoSync, 5000);
+}
+
+async function runAutoSync() {
+  if (autoSyncBusy) return;
+  const cfg = syncConfig();
+  if (!cfg.token || !cfg.repo) return;
+  autoSyncBusy = true;
+  try {
+    const sessions = cfg.includeImages ? state.sessions : stripSessionImages(state.sessions);
+    await pushIncremental({ token: cfg.token, repo: cfg.repo, password: cfg.password, sessions });
+    autoSyncFails = 0;
+  } catch (err) {
+    // 静默失败：连续 3 次才提示一次，不打扰正常使用
+    autoSyncFails += 1;
+    if (autoSyncFails >= 3) {
+      autoSyncFails = 0;
+      toast('自动同步失败（已重试多次）：' + (err.message || err), 5000);
+    }
+  } finally {
+    autoSyncBusy = false;
   }
 }
 
@@ -2833,17 +2900,23 @@ async function doSyncPull() {
   }
   rememberSyncConfig(cfg);
   try {
-    toast('正在拉取…');
-    const remote = await pullSync(cfg);
-    const merged = mergeSessions(state.sessions, remote.sessions);
-    state.sessions = merged.sessions;
-    for (const session of merged.sessions) await db.putSession(session).catch(() => {});
-    // 拉取可能带进新会话：回到列表顶部
+    toast('正在拉取（读取清单）…', 8000);
+    const result = await pullIncremental(Object.assign({ localSessions: state.sessions }, cfg, {
+      onStep: (msg) => toast('正在拉取（' + msg.replace(/…$/, '') + '）…', 8000),
+    }));
+    // 只写回真正变了的会话
+    for (const session of result.sessions) {
+      const existing = state.sessions.find((s) => s.id === session.id);
+      if (!existing || (session.updatedAt || 0) > (existing.updatedAt || 0)) {
+        await db.putSession(session).catch(() => {});
+      }
+    }
+    state.sessions = result.sessions;
     state.currentId = null;
     renderAll();
-    toast(`拉取完成：新增 ${merged.added}，更新 ${merged.updated}，共 ${merged.sessions.length} 个会话`, 4500);
+    toast(`拉取完成：新增 ${result.added}，更新 ${result.updated}，下载 ${result.downloaded} 个文件${result.legacy ? '（旧版数据）' : ''}`, 6000);
   } catch (err) {
-    toast('拉取失败：' + (err.message || err), 6000);
+    toast('拉取失败：' + (err.message || err), 8000);
   }
 }
 
@@ -2969,6 +3042,7 @@ async function doCleanupDelete() {
   state.sessions = state.sessions.filter((s) => !idSet.has(s.id));
   if (state.currentId && idSet.has(state.currentId)) state.currentId = null;
   renderAll();
+  scheduleAutoSync();
   closeCleanup();
   toast(`已删除 ${removed} 个会话`);
 }

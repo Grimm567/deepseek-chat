@@ -275,6 +275,19 @@
             <button class="ghost-btn" id="btnSyncPush">上传到仓库</button>
             <button class="ghost-btn" id="btnSyncPull">从仓库拉取</button>
           </div>
+
+          <label class="field field-switch">
+            <span>同步时包含图片</span>
+            <input id="setSyncImages" type="checkbox">
+          </label>
+          <label class="field field-switch">
+            <span>自动同步（静默推送）</span>
+            <input id="setAutoSync" type="checkbox" checked>
+          </label>
+          <p class="hint">自动同步：任何修改后静默 5 秒自动推送一次增量，电脑和手机都生效；失败不打扰，连续失败才提示。关闭后只能手动点「上传到仓库」。</p>
+
+          <p class="hint">关闭图片同步后只传文字：体积从几百 MB 降到几 MB。需要图片跨设备时再打开，但数据可能超过 GitHub 单文件 100MB 上限，建议先清理旧会话。</p>
+
           <p class="hint">Token 只需该仓库的 Contents 读写权限。填写密码后数据在本地加密，仓库里只有密文；两台设备要用同一个密码。</p>
         </div>
 
@@ -294,7 +307,7 @@
           <p class="hint">Safari 打开本页 → 分享 → 添加到主屏幕。安装后数据不会被系统定期清理，界面也没有地址栏。</p>
         </div>
 
-        <p class="hint app-version" id="appVersion">当前版本：0.17</p>
+        <p class="hint app-version" id="appVersion">当前版本：0.18</p>
       </div>
       <div class="modal-foot">
         <button class="primary-btn" id="btnSaveSettings">保存</button>

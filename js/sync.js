@@ -320,3 +320,242 @@ export function mergeSessions(local, remote) {
   });
   return { sessions, added, updated };
 }
+
+/* ------------------------------ 增量同步（v2 结构） ------------------------------ */
+
+const MANIFEST_KEY = 'ds-sync-manifest-v1';
+const INDEX_PATH = 'sync/index.json';
+
+/** 上次成功同步的清单：{ repo, files: { [id]: updatedAt } } */
+function loadManifest(repo) {
+  try {
+    const raw = localStorage.getItem(MANIFEST_KEY);
+    const data = raw ? JSON.parse(raw) : null;
+    if (data && data.repo === repo && data.files) return data;
+  } catch { /* 清单损坏就当没有 */ }
+  return { repo, files: {} };
+}
+
+function saveManifest(repo, files) {
+  try {
+    localStorage.setItem(MANIFEST_KEY, JSON.stringify({ repo, files }));
+  } catch { /* 存不下也不影响主流程 */ }
+}
+
+function sessionPath(id) {
+  return `sync/${encodeURIComponent(id)}.json`;
+}
+
+/** 会话 → 文件内容（JSON 信封；先 gzip 再加密，压缩率保留） */
+async function packSession(session, password) {
+  const packed = await gzipBytes(textEncoder.encode(JSON.stringify(session)));
+  if (!password) {
+    return JSON.stringify({ v: 1, encrypted: false, data: bytesToB64(packed) });
+  }
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveKey(password, salt);
+  const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, packed);
+  return JSON.stringify({
+    v: 1,
+    encrypted: true,
+    alg: 'AES-GCM-PBKDF2',
+    salt: bytesToB64(salt),
+    iv: bytesToB64(iv),
+    data: bytesToB64(cipher),
+  });
+}
+
+/** 文件内容 → 会话对象（兼容明文/加密，gzip 与非 gzip） */
+async function unpackSession(text, password) {
+  const payload = JSON.parse(text);
+  let bytes;
+  if (payload.encrypted) {
+    if (!password) throw new SyncError('这份数据是加密的，需要填写加密密码');
+    const salt = b64ToBytes(payload.salt);
+    const iv = b64ToBytes(payload.iv);
+    const key = await deriveKey(password, salt);
+    try {
+      bytes = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, b64ToBytes(payload.data)));
+    } catch {
+      throw new SyncError('解密失败：密码不对或数据已损坏');
+    }
+  } else {
+    bytes = b64ToBytes(payload.data);
+  }
+  return JSON.parse(textDecoder.decode(await maybeGunzip(bytes)));
+}
+
+/** 增量上传：只写变化的会话文件 + 清单；删除的会话从树里移除 */
+export async function pushIncremental({ token, repo, password, sessions, force = false, onStep }) {
+  if (!token) throw new SyncError('还没有填写 Token');
+  if (!repo) throw new SyncError('还没有填写仓库名称');
+  const step = (m) => { if (typeof onStep === 'function') onStep(m); };
+  const branch = 'main';
+
+  const manifest = loadManifest(repo);
+  const prev = manifest.files || {};
+  const current = {};
+  for (const s of sessions) current[s.id] = s.updatedAt || 0;
+
+  const changed = sessions.filter((s) => force || !prev[s.id] || prev[s.id] < (s.updatedAt || 0));
+  const removed = Object.keys(prev).filter((id) => !(id in current));
+  if (!force && !changed.length && !removed.length) {
+    return { skipped: true, changed: 0, removed: 0, bytes: 0 };
+  }
+
+  step(`打包变化会话（${changed.length} 个）…`);
+  const files = [];
+  for (const s of changed) {
+    files.push({ path: sessionPath(s.id), content: await packSession(s, password) });
+  }
+  // 清单只放 id 和更新时间，不含聊天内容，便于拉取时直接比对
+  files.push({ path: INDEX_PATH, content: JSON.stringify({ v: 2, updatedAt: Date.now(), sessions: current }) });
+
+  const api = (p, init) => ghJson(p, token, Object.assign({ headers: HEADERS_JSON(token) }, init || {}));
+
+  step(`上传文件（${files.length} 个）…`);
+  const entries = [];
+  let bytes = 0;
+  for (const f of files) {
+    const b64 = bytesToB64(textEncoder.encode(f.content));
+    bytes += b64.length;
+    const blob = await api(`/repos/${repo}/git/blobs`, {
+      method: 'POST',
+      body: JSON.stringify({ content: b64, encoding: 'base64' }),
+    });
+    entries.push({ path: f.path, mode: '100644', type: 'blob', sha: blob.sha });
+  }
+  for (const id of removed) {
+    entries.push({ path: sessionPath(id), mode: '100644', type: 'blob', sha: null });
+  }
+
+  step('读取分支…');
+  let headSha = null;
+  let baseTree = null;
+  try {
+    const ref = await api(`/repos/${repo}/git/ref/heads/${branch}`);
+    headSha = ref.object.sha;
+    const commit = await api(`/repos/${repo}/git/commits/${headSha}`);
+    baseTree = commit.tree.sha;
+  } catch (err) {
+    if (err.status !== 404) throw err;
+  }
+
+  step('生成目录…');
+  const treeBody = { tree: entries };
+  if (baseTree) treeBody.base_tree = baseTree;
+  const tree = await api(`/repos/${repo}/git/trees`, { method: 'POST', body: JSON.stringify(treeBody) });
+
+  step('写入提交…');
+  const commit = await api(`/repos/${repo}/git/commits`, {
+    method: 'POST',
+    body: JSON.stringify({
+      message: `sync ${new Date().toISOString()}`,
+      tree: tree.sha,
+      parents: headSha ? [headSha] : [],
+    }),
+  });
+
+  step('更新分支…');
+  if (headSha) {
+    await api(`/repos/${repo}/git/refs/heads/${branch}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ sha: commit.sha, force: true }),
+    });
+  } else {
+    await api(`/repos/${repo}/git/refs`, {
+      method: 'POST',
+      body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: commit.sha }),
+    });
+  }
+
+  saveManifest(repo, current);
+  return { skipped: false, changed: changed.length, removed: removed.length, bytes };
+}
+
+/** 增量拉取：先读清单，只下载本地缺的或更新的会话 */
+export async function pullIncremental({ token, repo, password, localSessions, onStep }) {
+  if (!token) throw new SyncError('还没有填写 Token');
+  if (!repo) throw new SyncError('还没有填写仓库名称');
+  const step = (m) => { if (typeof onStep === 'function') onStep(m); };
+  const local = Array.isArray(localSessions) ? localSessions : [];
+
+  const getFileText = async (path) => {
+    const res = await ghFetch(`/repos/${repo}/contents/${path}`, token, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github.raw',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw ghError(res, '读取文件');
+    return await res.text();
+  };
+
+  step('读取清单…');
+  const indexText = await getFileText(INDEX_PATH);
+  if (!indexText) {
+    // 兼容旧版单文件 sync.json（全量结构）
+    const legacyText = await getFileText('sync.json');
+    if (!legacyText) throw new SyncError('仓库里还没有同步数据');
+    step('读取旧版数据…');
+    let legacy;
+    try {
+      legacy = JSON.parse(legacyText);
+    } catch {
+      throw new SyncError('仓库里的文件不是有效的同步数据');
+    }
+    let sessions;
+    if (legacy.encrypted) {
+      if (!password) throw new SyncError('这份数据是加密的，需要填写加密密码');
+      sessions = JSON.parse(await decryptText(legacy, password)).sessions || [];
+    } else {
+      sessions = JSON.parse(legacy.data).sessions || [];
+    }
+    const merged = mergeSessions(local, sessions);
+    return {
+      sessions: merged.sessions,
+      added: merged.added,
+      updated: merged.updated,
+      downloaded: sessions.length,
+      legacy: true,
+    };
+  }
+
+  let index;
+  try {
+    index = JSON.parse(indexText);
+  } catch {
+    throw new SyncError('仓库里的清单不是有效数据');
+  }
+  const remoteFiles = (index && index.sessions) || {};
+  const localMap = new Map(local.map((s) => [s.id, s]));
+  const need = Object.keys(remoteFiles).filter((id) => {
+    const item = localMap.get(id);
+    return !item || (item.updatedAt || 0) < (remoteFiles[id] || 0);
+  });
+
+  step(`下载变化会话（${need.length} 个）…`);
+  const downloaded = [];
+  for (const id of need) {
+    const text = await getFileText(sessionPath(id));
+    if (!text) continue;
+    try {
+      downloaded.push(await unpackSession(text, password));
+    } catch (err) {
+      if (err instanceof SyncError) throw err;
+      throw new SyncError(`会话 ${id} 的数据损坏`);
+    }
+  }
+
+  const merged = mergeSessions(local, downloaded);
+  return {
+    sessions: merged.sessions,
+    added: merged.added,
+    updated: merged.updated,
+    downloaded: downloaded.length,
+    legacy: false,
+  };
+}
