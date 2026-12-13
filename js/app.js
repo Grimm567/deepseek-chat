@@ -2794,15 +2794,18 @@ async function doSyncPush() {
   }
   rememberSyncConfig(cfg);
   try {
-    toast('正在上传…');
-    const result = await pushSync(Object.assign({ sessions: state.sessions }, cfg));
+    toast('正在上传（打包数据）…', 8000);
+    const result = await pushSync(Object.assign({ sessions: state.sessions }, cfg, {
+      // 每一步都更新提示：卡在哪一步、失败在哪一步，一眼能看出来
+      onStep: (msg) => toast('正在上传（' + msg.replace(/…$/, '') + '）…', 8000),
+    }));
     const sizeText = result.bytes >= 1024 * 1024
       ? (result.bytes / (1024 * 1024)).toFixed(1) + ' MB'
       : Math.max(1, Math.round(result.bytes / 1024)) + ' KB';
     // 带上大小：如果这里显示 0 KB 或很小，说明写入内容有问题，不用瞎猜
-    toast(`已上传 ${result.sessions} 个会话（${sizeText}，${result.encrypted ? '已加密' : '未加密'}）`, 5000);
+    toast(`已上传 ${result.sessions} 个会话（${sizeText}，${result.encrypted ? '已加密' : '未加密'}）`, 6000);
   } catch (err) {
-    toast('上传失败：' + (err.message || err), 6000);
+    toast('上传失败：' + (err.message || err), 8000);
   }
 }
 

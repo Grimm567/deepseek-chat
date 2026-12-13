@@ -128,12 +128,14 @@ const HEADERS_JSON = (token) => ({
   'Content-Type': 'application/json',
 });
 
-export async function pushSync({ token, repo, path, password, sessions }) {
+export async function pushSync({ token, repo, path, password, sessions, onStep }) {
   if (!token) throw new SyncError('还没有填写 Token');
   if (!repo) throw new SyncError('还没有填写仓库名称');
   const file = path || 'sync.json';
   const branch = 'main';
+  const step = (msg) => { if (typeof onStep === 'function') onStep(msg); };
 
+  step('打包数据…');
   const plain = JSON.stringify({ v: 1, exportedAt: Date.now(), sessions });
   const payload = password ? await encryptText(plain, password) : { v: 1, encrypted: false, data: plain };
   const contentB64 = bytesToB64(textEncoder.encode(JSON.stringify(payload)));
@@ -142,11 +144,13 @@ export async function pushSync({ token, repo, path, password, sessions }) {
 
   // GitHub 的 contents API 对超过 1MB 的文件不支持（会写不进/报错），
   // 数据带图片很容易超限，所以改走 Git Data API：blob -> tree -> commit -> 移动分支。
+  step('上传数据块…');
   const blob = await api(`/repos/${repo}/git/blobs`, {
     method: 'POST',
     body: JSON.stringify({ content: contentB64, encoding: 'base64' }),
   });
 
+  step('读取分支…');
   // 空仓库还没有分支时是 404
   let headSha = null;
   let baseTree = null;
@@ -159,10 +163,12 @@ export async function pushSync({ token, repo, path, password, sessions }) {
     if (err.status !== 404) throw err;
   }
 
+  step('生成目录…');
   const treeBody = { tree: [{ path: file, mode: '100644', type: 'blob', sha: blob.sha }] };
   if (baseTree) treeBody.base_tree = baseTree;
   const tree = await api(`/repos/${repo}/git/trees`, { method: 'POST', body: JSON.stringify(treeBody) });
 
+  step('写入提交…');
   const commit = await api(`/repos/${repo}/git/commits`, {
     method: 'POST',
     body: JSON.stringify({
@@ -172,6 +178,7 @@ export async function pushSync({ token, repo, path, password, sessions }) {
     }),
   });
 
+  step('更新分支…');
   if (headSha) {
     await api(`/repos/${repo}/git/refs/heads/${branch}`, {
       method: 'PATCH',
