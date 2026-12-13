@@ -2877,6 +2877,9 @@ function formatShortTime(ms) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+// 清理弹窗里 Shift 连选的起点（桌面端：点第一行，Shift+点第二行，中间全选）
+let cleanupAnchorIndex = -1;
+
 function openCleanup() {
   const modal = document.getElementById('cleanupModal');
   const list = document.getElementById('cleanupList');
@@ -2885,6 +2888,7 @@ function openCleanup() {
   const deleteBtn = document.getElementById('btnCleanupDelete');
   const allBtn = document.getElementById('btnCleanupAll');
   if (allBtn) allBtn.textContent = '全选';
+  cleanupAnchorIndex = -1;
 
   list.innerHTML = '';
   if (!items.length) {
@@ -3147,7 +3151,34 @@ function bindEvents() {
     const allChecked = boxes.every((b) => b.checked);
     boxes.forEach((b) => { b.checked = !allChecked; });
     e.currentTarget.textContent = allChecked ? '全选' : '取消全选';
+    cleanupAnchorIndex = -1;
   });
+  // Shift 连选：先点一行，再 Shift+点另一行，中间整段一起勾选/取消（桌面端习惯）
+  const cleanupList = $('cleanupList');
+  if (cleanupList) {
+    cleanupList.addEventListener('click', (e) => {
+      const row = e.target.closest ? e.target.closest('.cleanup-row') : null;
+      if (!row) return;
+      const rows = Array.from(cleanupList.querySelectorAll('.cleanup-row'));
+      const idx = rows.indexOf(row);
+      if (idx < 0) return;
+      if (e.shiftKey && cleanupAnchorIndex >= 0 && idx !== cleanupAnchorIndex) {
+        e.preventDefault();
+        const box = row.querySelector('input[type="checkbox"]');
+        // 这次点击本该切到的状态（label 的默认切换被 preventDefault 拦掉了）
+        const target = box ? !box.checked : true;
+        const lo = Math.min(cleanupAnchorIndex, idx);
+        const hi = Math.max(cleanupAnchorIndex, idx);
+        for (let i = lo; i <= hi; i++) {
+          const b = rows[i].querySelector('input[type="checkbox"]');
+          if (b) b.checked = target;
+        }
+        cleanupAnchorIndex = idx;
+        return;
+      }
+      cleanupAnchorIndex = idx;
+    });
+  }
   $('btnClear').addEventListener('click', async () => {
     if (!window.confirm('清空全部对话？此操作不可恢复。')) return;
     await db.clearSessions().catch(() => {});
