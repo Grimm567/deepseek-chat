@@ -415,16 +415,26 @@ export async function pushIncremental({ token, repo, password, sessions, force =
   const api = (p, init) => ghJson(p, token, Object.assign({ headers: HEADERS_JSON(token) }, init || {}));
 
   step(`上传文件（${files.length} 个）…`);
-  const entries = [];
+  // 先把内容都编码好，再分批并发上传（每批 5 个）。
+  // 串行在慢网络下是 N 次往返；并发后接近 1 次往返，但并发过高会触发 GitHub 限流。
   let bytes = 0;
-  for (const f of files) {
+  const prepared = files.map((f) => {
     const b64 = bytesToB64(textEncoder.encode(f.content));
     bytes += b64.length;
-    const blob = await api(`/repos/${repo}/git/blobs`, {
-      method: 'POST',
-      body: JSON.stringify({ content: b64, encoding: 'base64' }),
-    });
-    entries.push({ path: f.path, mode: '100644', type: 'blob', sha: blob.sha });
+    return { path: f.path, b64 };
+  });
+  const entries = [];
+  const BATCH = 5;
+  for (let i = 0; i < prepared.length; i += BATCH) {
+    const batch = prepared.slice(i, i + BATCH);
+    const uploaded = await Promise.all(batch.map(async (item) => {
+      const blob = await api(`/repos/${repo}/git/blobs`, {
+        method: 'POST',
+        body: JSON.stringify({ content: item.b64, encoding: 'base64' }),
+      });
+      return { path: item.path, mode: '100644', type: 'blob', sha: blob.sha };
+    }));
+    entries.push(...uploaded);
   }
   for (const id of removed) {
     entries.push({ path: sessionPath(id), mode: '100644', type: 'blob', sha: null });
