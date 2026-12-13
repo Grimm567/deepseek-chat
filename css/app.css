@@ -1682,49 +1682,7 @@ html.kb-open .chat {
     -webkit-user-select: none;
     user-select: none;
   }
-
-  /* 框选模式（长按菜单里点了「选择文本」）：只放开这条消息的正文，让用户拖手柄微调 */
-  .msg.select-mode .md,
-  .msg.select-mode .bubble-text,
-  .msg.select-mode .think-body,
-  .msg.select-mode .code,
-  .msg.select-mode .code code {
-    -webkit-user-select: text;
-    -webkit-touch-callout: default;
-    user-select: text;
-  }
 }
-
-/* 框选文字后的浮动操作条（手机端长按正文进入系统选择时出现） */
-.sel-bar {
-  position: fixed;
-  left: 50%;
-  bottom: calc(var(--composer-h, 96px) + 14px);
-  transform: translateX(-50%);
-  display: flex;
-  gap: 2px;
-  padding: 5px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
-  z-index: 70;
-  white-space: nowrap;
-}
-
-.sel-btn {
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font-size: 14px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  cursor: pointer;
-}
-
-.sel-btn:active { background: var(--bg-soft); }
-.sel-btn.danger { color: var(--danger); }
-.sel-btn:disabled { opacity: .45; }
 
 /* 手机端长按后贴着手指弹出的菜单 */
 .float-menu {

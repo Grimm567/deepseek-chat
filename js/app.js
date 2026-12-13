@@ -58,6 +58,9 @@ const state = {
   query: '',
   selectMode: false,
   selected: new Set(),
+  // 侧栏多选：Shift 连选锚点 + 当前渲染顺序（含分组顺序）
+  lastSelectedId: '',
+  sidebarOrder: [],
   // 就地编辑：正在编辑的消息 id、编辑框里的文字和图片
   editingId: null,
   editingText: '',
@@ -414,11 +417,13 @@ function renderSidebar() {
   }
 
   const order = ['置顶', '今天', '昨天', '7 天内', '30 天内', '更早'];
+  const displayOrder = [];
   for (const key of order) {
     const items = groups.get(key);
     if (!items || !items.length) continue;
     dom.convList.appendChild(el('div', 'group-title', key));
     for (const s of items) {
+      displayOrder.push(s.id);
       const row = el('div', 'conv' + (s.id === state.currentId && !state.selectMode ? ' active' : ''));
 
       if (state.selectMode) {
@@ -429,9 +434,24 @@ function renderSidebar() {
       row.appendChild(el('span', 'conv-title', s.title || '新对话'));
 
       if (state.selectMode) {
-        row.addEventListener('click', () => {
-          if (state.selected.has(s.id)) state.selected.delete(s.id);
-          else state.selected.add(s.id);
+        row.addEventListener('click', (e) => {
+          const order = state.sidebarOrder || [];
+          const curIdx = order.indexOf(s.id);
+          const anchorIdx = order.indexOf(state.lastSelectedId);
+          if (e.shiftKey && anchorIdx >= 0 && curIdx >= 0 && curIdx !== anchorIdx) {
+            // Shift 连选：从锚点到当前行，整段一起勾选/取消
+            const select = !state.selected.has(s.id);
+            const lo = Math.min(anchorIdx, curIdx);
+            const hi = Math.max(anchorIdx, curIdx);
+            for (let i = lo; i <= hi; i++) {
+              if (select) state.selected.add(order[i]);
+              else state.selected.delete(order[i]);
+            }
+          } else {
+            if (state.selected.has(s.id)) state.selected.delete(s.id);
+            else state.selected.add(s.id);
+            state.lastSelectedId = s.id;
+          }
           renderSidebar();
         });
       } else {
@@ -462,6 +482,8 @@ function renderSidebar() {
       }
     }
   }
+  // 记录本次渲染顺序：Shift 连选按这个顺序取区间（分组后的实际顺序）
+  state.sidebarOrder = displayOrder;
 }
 
 /** 截取关键词附近的一小段，用于搜索结果预览 */
@@ -492,12 +514,14 @@ function jumpToMessage(session, msgId) {
 function enterSelectMode(session) {
   state.selectMode = true;
   state.selected = new Set(session ? [session.id] : []);
+  state.lastSelectedId = session ? session.id : '';
   renderSidebar();
 }
 
 function exitSelectMode() {
   state.selectMode = false;
   state.selected = new Set();
+  state.lastSelectedId = '';
   renderSidebar();
 }
 
@@ -1366,14 +1390,6 @@ function openMessageMenu(msg, index, session, point, msgEl) {
   const items = [
     { label: '复制', icon: 'copy', run: () => copyText(msg.content || '') },
   ];
-  // 手机端长按才有坐标：加「选择文本」，点了才进入框选
-  if (point) {
-    items.push({
-      label: '选择文本',
-      icon: 'select',
-      run: () => startTextSelect(msgEl, point),
-    });
-  }
   if (msg.role === 'user') {
     items.push({
       label: '编辑并重发',
@@ -3919,7 +3935,6 @@ async function init() {
   bindDeviceWatchers();
   bindEvents();
   bindSwipeDrawer();
-  bindSelectionBar();
   bindViewport();
   autoGrow();
 
