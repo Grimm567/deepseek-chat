@@ -601,13 +601,21 @@ export async function pushIncremental({ token, repo, password, sessions, force =
   const localTomb = loadLocalTombstones(repo);
   const newTombIds = Object.keys(localTomb).filter((id) => !(id in remoteTomb));
 
+  // 墓碑里的 id = 已删除：本机残留也不能再上传、再写进清单。
+  // 否则带着旧数据的设备一推送就把已删会话写回云端，另一台设备就会
+  // 「下载 → 墓碑删除 → 再下载」无限循环。
+  const tombAll = Object.assign({}, remoteTomb, localTomb);
+  const inTomb = (id) => Object.prototype.hasOwnProperty.call(tombAll, id);
+  const liveList = list.filter((s) => s && s.id != null && !inTomb(s.id));
+  for (const id of Object.keys(current)) if (inTomb(id)) delete current[id];
+
   // 2) 配置指纹：改同步密码 / 切换「同步图片」后会话的 updatedAt 不变，
   //    不比对指纹的话 push 会被 skipped，云端永远停在旧密码 / 旧内容。
   const config = await configFingerprint(password, includeImages, manifest.config || null, list);
   const configChanged = !!(manifest.config && manifest.config.key && manifest.config.key !== config.key);
 
   step('对比变化…');
-  const changed = list.filter((s) => {
+  const changed = liveList.filter((s) => {
     if (!s || s.id == null) return false;
     if (force || configChanged) return true;
     if (!remoteHas(s.id)) return true; // 云端还没有：需要上传
@@ -631,12 +639,14 @@ export async function pushIncremental({ token, repo, password, sessions, force =
   // 云端清单 = 云端旧清单 ∪ 本次会话（保留远端独有 id），再删掉本次确认要删的条目。
   // 上传过的条目写本地版本，没上传的条目保留云端记录的版本。
   const indexFiles = Object.assign({}, remoteKnown);
-  for (const s of list) {
+  for (const s of liveList) {
     if (!s || s.id == null) continue;
     const id = s.id;
     indexFiles[id] = changedIds.has(id) ? (s.updatedAt || 0) : (remoteKnown[id] || 0);
   }
   for (const id of removed) delete indexFiles[id];
+  // 双保险：墓碑里的 id 绝不留在清单里（本机残留 / 远端旧清单都可能带着它）
+  for (const id of Object.keys(tombAll)) delete indexFiles[id];
   // 清单只放 id 和更新时间，不含聊天内容，便于拉取时直接比对
   files.push({ path: INDEX_PATH, content: JSON.stringify({ v: 2, updatedAt: Date.now(), sessions: indexFiles }) });
 
@@ -784,8 +794,14 @@ export async function pullIncremental({ token, repo, password, localSessions, on
     throw new SyncError('仓库里的清单不是有效数据');
   }
   const remoteFiles = (index && index.sessions) || {};
+  // 云端墓碑（只增不减）：墓碑里的会话已删除，不再下载（否则会「下载→删除→再下载」循环）
+  let tomb = {};
+  try {
+    tomb = await readRemoteTombstones(token, repo);
+  } catch { /* 墓碑读不到不影响本次拉取 */ }
   const localMap = new Map(local.map((s) => [s.id, s]));
   const need = Object.keys(remoteFiles).filter((id) => {
+    if (Object.prototype.hasOwnProperty.call(tomb, id)) return false;
     const item = localMap.get(id);
     return !item || (item.updatedAt || 0) < (remoteFiles[id] || 0);
   });
@@ -809,17 +825,13 @@ export async function pullIncremental({ token, repo, password, localSessions, on
   // 云端已删除 / 未上传的条目会被反复判定，产生幽灵条目和重复全量上传。
   saveManifest(repo, remoteFiles);
   // 云端墓碑（只增不减）一并带回：调用方据此删除本地匹配的会话
-  let tombIds = [];
-  try {
-    tombIds = Object.keys(await readRemoteTombstones(token, repo));
-  } catch { /* 墓碑读不到不影响本次拉取 */ }
   return {
     sessions: merged.sessions,
     added: merged.added,
     updated: merged.updated,
     downloaded: downloaded.length,
     legacy: false,
-    tombstones: tombIds,
+    tombstones: Object.keys(tomb),
   };
 }
 

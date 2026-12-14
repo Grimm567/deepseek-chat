@@ -422,6 +422,48 @@ console.log('sync.js / 本地墓碑只增不减');
   ok('时间戳存在', typeof raw.ids.x1 === 'number');
 }
 
+console.log('sync.js / 墓碑 id 不上传、不写回清单');
+{
+  const { pushIncremental, addLocalTombstone } = await import('../js/sync.js');
+  const captured = [];
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    const method = (init && init.method) || 'GET';
+    if (u.includes('/git/blobs') && method === 'POST') {
+      const text = Buffer.from(JSON.parse(init.body).content, 'base64').toString('utf8');
+      captured.push(text);
+      return new Response(JSON.stringify({ sha: 'blob' + captured.length }), { status: 200 });
+    }
+    if (u.includes('/git/ref/heads/main')) return new Response(JSON.stringify({ object: { sha: 'head' } }), { status: 200 });
+    if (u.includes('/git/commits/head')) return new Response(JSON.stringify({ tree: { sha: 'base' } }), { status: 200 });
+    if (u.includes('/git/trees') && method === 'POST') return new Response(JSON.stringify({ sha: 'tree' }), { status: 200 });
+    if (u.includes('/git/commits') && method === 'POST') return new Response(JSON.stringify({ sha: 'commit' }), { status: 200 });
+    return new Response('{}', { status: 200 });
+  };
+  addLocalTombstone('u/r', 'dead');
+  await pushIncremental({
+    token: 't',
+    repo: 'u/r',
+    sessions: [
+      { id: 'dead', updatedAt: 9, messages: [] },
+      { id: 'live', updatedAt: 9, messages: [] },
+    ],
+  });
+  let index = null;
+  let tomb = null;
+  for (const text of captured) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && parsed.sessions) index = parsed;
+      if (parsed && parsed.ids && parsed.ids.dead) tomb = parsed;
+    } catch { /* 不是 JSON */ }
+  }
+  ok('已删会话不写进清单', !!index && !Object.prototype.hasOwnProperty.call(index.sessions, 'dead'),
+    JSON.stringify(index && index.sessions));
+  ok('未删会话正常写进清单', !!index && Object.prototype.hasOwnProperty.call(index.sessions, 'live'));
+  ok('墓碑文件包含删除 id', !!tomb);
+}
+
 console.log('');console.log(`${pass} passed, ${fail} failed`);
 if (fail) {
   console.log('失败项：');

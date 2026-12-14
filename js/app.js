@@ -3135,9 +3135,21 @@ async function autoPullTick() {
     const localMap = new Map(state.sessions.map((s) => [s.id, s]));
     const syncedFiles = getSyncedFiles(cfg.repo);
 
+    // 云端墓碑：只增不减的删除记录。删除本地只看它；「云端清单缺文件」一律不删本地
+    // （本地新建、还没来得及上传的会话就是这种情况，不能当删除处理）。
+    // 墓碑里的会话不下载也不判冲突：否则会出现「下载→墓碑删除→下一轮再下载」的循环。
+    let tombSet = new Set();
+    let tombIds = [];
+    try {
+      const tombstones = await fetchRemoteTombstones({ token: cfg.token, repo: cfg.repo });
+      tombSet = new Set(Object.keys(tombstones || {}));
+      tombIds = [...tombSet].filter((id) => localMap.has(id));
+    } catch { /* 墓碑读不到就下一轮再试 */ }
+
     const toDownload = [];
     const conflicts = [];
     for (const id of Object.keys(remote)) {
+      if (tombSet.has(id)) continue; // 已删除的会话：不下载、不判冲突
       const remoteUpd = remote[id] || 0;
       const local = localMap.get(id);
       const localUpd = local ? (local.updatedAt || 0) : 0;
@@ -3147,13 +3159,6 @@ async function autoPullTick() {
       if (!local || remoteUpd > localUpd) toDownload.push(id);
       else if (localUpd > remoteUpd) conflicts.push(id);
     }
-    // 云端墓碑：只增不减的删除记录。删除本地只看它；「云端清单缺文件」一律不删本地
-    // （本地新建、还没来得及上传的会话就是这种情况，不能当删除处理）。
-    let tombIds = [];
-    try {
-      const tombstones = await fetchRemoteTombstones({ token: cfg.token, repo: cfg.repo });
-      tombIds = Object.keys(tombstones || {}).filter((id) => localMap.has(id));
-    } catch { /* 墓碑读不到就下一轮再试 */ }
 
     // 冲突分类（以前这里弹一个阻塞 confirm，而且每 10 秒弹一次，根本没法用）：
     // - 本地在上次同步后又改过（localUpd > 已同步时间）：就是「刚改完还没推上去」，
