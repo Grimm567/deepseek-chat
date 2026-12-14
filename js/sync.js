@@ -639,9 +639,10 @@ export async function pushIncremental({ token, repo, password, sessions, force =
     return (s.updatedAt || 0) > (remoteKnown[s.id] || 0);
   });
   const changedIds = new Set(changed.map((s) => s.id));
-  // removed 必须同时满足：本机上次同步过、本次会话里没有、云端清单里还在。
-  // 只用本机 manifest 判断会把「另一台设备独有、本机还没拉下来」的会话也删掉。
-  const removed = Object.keys(prev).filter((id) => !(id in current) && remoteHas(id));
+  // 云端删除只由「本地墓碑」驱动（用户显式删除了会话）。
+  // 不能用「prev 有、current 没有」的差集推断：导入换新 id、本地数据丢失、
+  // 状态短暂为空都会让差集非空，结果把云端还存在的会话文件删掉（乱删）。
+  const removed = Object.keys(recentLocalTomb).filter((id) => remoteHas(id));
   if (!force && !configChanged && !changed.length && !removed.length && !newTombIds.length && !prunedTomb) {
     // 旧版清单没有指纹时顺手补记一次，否则以后改密码 / 切开关永远检测不到
     if (!manifest.config || manifest.config.key !== config.key) saveManifest(repo, prev, config);
