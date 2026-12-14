@@ -407,6 +407,21 @@ console.log('sync.js / pushIncremental 清单并集');
   }
 }
 
+/* ------------------------------ 8. 删除墓碑 ------------------------------ */
+
+console.log('sync.js / 本地墓碑只增不减');
+{
+  const { addLocalTombstone } = await import('../js/sync.js');
+  addLocalTombstone('u/r', 'x1');
+  addLocalTombstone('u/r', 'x2');
+  let raw = JSON.parse(localStorage.getItem('ds-sync-local-tombstones-v1'));
+  ok('记录删除 id', !!raw.ids.x1 && !!raw.ids.x2);
+  addLocalTombstone('u/r', 'x1'); // 重复记录
+  raw = JSON.parse(localStorage.getItem('ds-sync-local-tombstones-v1'));
+  ok('只增不减', Object.keys(raw.ids).length === 2, JSON.stringify(raw.ids));
+  ok('时间戳存在', typeof raw.ids.x1 === 'number');
+}
+
 console.log('');console.log(`${pass} passed, ${fail} failed`);
 if (fail) {
   console.log('失败项：');
