@@ -547,6 +547,9 @@ async function deleteSelected() {
     return;
   }
   if (!window.confirm(`删除选中的 ${ids.length} 个对话？`)) return;
+  // 先记账再删：墓碑写入本地数据库，之后即使删除中途崩溃/断电，
+  // 删除意图也已经记下，云端同步能正确传播
+  recordDeletedSessions(ids);
   for (const id of ids) {
     // 正在生成的会话要先掐断，否则流式回调会把删掉的会话又写回数据库
     stopStream(id);
@@ -556,7 +559,6 @@ async function deleteSelected() {
   if (ids.includes(state.currentId)) state.currentId = null;
   exitSelectMode();
   renderAll();
-  recordDeletedSessions(ids);
   scheduleAutoSync();
   toast(`已删除 ${ids.length} 个对话`);
 }
@@ -596,12 +598,13 @@ function openSessionMenu(session) {
       danger: true,
       run: async () => {
         if (!window.confirm(`删除「${session.title || '新对话'}」？`)) return;
+        // 先记账再删
+        recordDeletedSessions([session.id]);
         stopStream(session.id); // 同上：先掐流，避免被写回
         await db.deleteSession(session.id).catch(() => {});
         state.sessions = state.sessions.filter((s) => s.id !== session.id);
         if (state.currentId === session.id) state.currentId = null;
         renderAll();
-        recordDeletedSessions([session.id]);
         scheduleAutoSync();
       },
     },
@@ -3390,6 +3393,8 @@ async function doCleanupDelete() {
     return;
   }
   if (!window.confirm(`删除 ${ids.length} 个会话？此操作不可恢复。`)) return;
+  // 先记账再删
+  recordDeletedSessions(ids);
   let removed = 0;
   for (const id of ids) {
     try { await db.deleteSession(id); } catch { /* 单个失败不影响其它 */ }
@@ -3399,7 +3404,6 @@ async function doCleanupDelete() {
   state.sessions = state.sessions.filter((s) => !idSet.has(s.id));
   if (state.currentId && idSet.has(state.currentId)) state.currentId = null;
   renderAll();
-  recordDeletedSessions(ids);
   scheduleAutoSync();
   closeCleanup();
   toast(`已删除 ${removed} 个会话`);
@@ -3628,10 +3632,13 @@ function bindEvents() {
   }
   $('btnClear').addEventListener('click', async () => {
     if (!window.confirm('清空全部对话？此操作不可恢复。')) return;
+    // 清空前把全部会话 id 记进墓碑：否则云端不删，下次拉取会把它们全部带回来
+    recordDeletedSessions(state.sessions.map((s) => s.id));
     await db.clearSessions().catch(() => {});
     state.sessions = [];
     state.currentId = null;
     renderAll();
+    scheduleAutoSync();
     closeSettings();
     toast('已清空');
   });
