@@ -374,6 +374,67 @@ export function mergeSessions(local, remote) {
 
 const MANIFEST_KEY = 'ds-sync-manifest-v1';
 const INDEX_PATH = 'sync/index.json';
+const TOMBSTONE_PATH = 'sync/tombstones.json';
+const LOCAL_TOMBSTONE_KEY = 'ds-sync-local-tombstones-v1';
+
+/**
+ * 本地墓碑：本机删除过的会话 id（{ id: 删除时间 }），只增不减，不与云端同步。
+ * 它的唯一用途：同步时把「云端墓碑里还没有的 id」追加进云端墓碑。
+ * 注意：删除动作只依据云端墓碑（见 fetchRemoteTombstones），本地墓碑不参与删本地。
+ */
+function loadLocalTombstones(repo) {
+  try {
+    const raw = localStorage.getItem(LOCAL_TOMBSTONE_KEY);
+    const data = raw ? JSON.parse(raw) : null;
+    if (data && data.repo === repo && data.ids && typeof data.ids === 'object' && !Array.isArray(data.ids)) {
+      return data.ids;
+    }
+  } catch { /* 损坏就当没有 */ }
+  return {};
+}
+
+/** 本地删除了一个会话：记进本地墓碑（只增不减），等下次同步追加到云端墓碑 */
+export function addLocalTombstone(repo, id) {
+  if (!repo || !id) return;
+  try {
+    const raw = localStorage.getItem(LOCAL_TOMBSTONE_KEY);
+    const data = raw ? JSON.parse(raw) : null;
+    const ids = (data && data.repo === repo && data.ids && typeof data.ids === 'object') ? data.ids : {};
+    ids[id] = Date.now();
+    localStorage.setItem(LOCAL_TOMBSTONE_KEY, JSON.stringify({ repo, ids }));
+  } catch { /* 存不下也不影响主流程 */ }
+}
+
+/** 读云端墓碑：{ [id]: 时间 }；没有文件返回 {} */
+async function readRemoteTombstones(token, repo) {
+  const res = await ghFetch(`/repos/${repo}/contents/${TOMBSTONE_PATH}`, token, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github.raw',
+      'X-GitHub-Api-Version': '2022-11-28',
+    },
+  });
+  if (res.status === 404) return {};
+  if (!res.ok) throw ghError(res, '读取云端墓碑');
+  try {
+    const data = JSON.parse(await res.text());
+    const ids = data && data.ids;
+    if (ids && typeof ids === 'object' && !Array.isArray(ids)) return ids;
+    if (Array.isArray(ids)) {
+      const map = {};
+      for (const id of ids) if (id) map[id] = 1;
+      return map;
+    }
+  } catch { /* 损坏就当空 */ }
+  return {};
+}
+
+/** 云端墓碑（只读）：自动拉取只按它判断「哪些会话已被删除」 */
+export async function fetchRemoteTombstones({ token, repo }) {
+  if (!token) throw new SyncError('还没有填写 Token');
+  if (!repo) throw new SyncError('还没有填写仓库名称');
+  return readRemoteTombstones(token, repo);
+}
 
 /**
  * 上次成功同步的清单：
@@ -534,6 +595,12 @@ export async function pushIncremental({ token, repo, password, sessions, force =
   const remoteKnown = remoteFiles || {};
   const remoteHas = (id) => Object.prototype.hasOwnProperty.call(remoteKnown, id);
 
+  // 墓碑：云端只增不减；本地墓碑里「云端还没有的 id」追加进去
+  step('读取云端墓碑…');
+  const remoteTomb = await readRemoteTombstones(token, repo);
+  const localTomb = loadLocalTombstones(repo);
+  const newTombIds = Object.keys(localTomb).filter((id) => !(id in remoteTomb));
+
   // 2) 配置指纹：改同步密码 / 切换「同步图片」后会话的 updatedAt 不变，
   //    不比对指纹的话 push 会被 skipped，云端永远停在旧密码 / 旧内容。
   const config = await configFingerprint(password, includeImages, manifest.config || null, list);
@@ -550,10 +617,10 @@ export async function pushIncremental({ token, repo, password, sessions, force =
   // removed 必须同时满足：本机上次同步过、本次会话里没有、云端清单里还在。
   // 只用本机 manifest 判断会把「另一台设备独有、本机还没拉下来」的会话也删掉。
   const removed = Object.keys(prev).filter((id) => !(id in current) && remoteHas(id));
-  if (!force && !configChanged && !changed.length && !removed.length) {
+  if (!force && !configChanged && !changed.length && !removed.length && !newTombIds.length) {
     // 旧版清单没有指纹时顺手补记一次，否则以后改密码 / 切开关永远检测不到
     if (!manifest.config || manifest.config.key !== config.key) saveManifest(repo, prev, config);
-    return { skipped: true, changed: 0, removed: 0, bytes: 0 };
+    return { skipped: true, changed: 0, removed: 0, tombstones: 0, bytes: 0 };
   }
 
   step(`打包变化会话（${changed.length} 个）…`);
@@ -572,6 +639,15 @@ export async function pushIncremental({ token, repo, password, sessions, force =
   for (const id of removed) delete indexFiles[id];
   // 清单只放 id 和更新时间，不含聊天内容，便于拉取时直接比对
   files.push({ path: INDEX_PATH, content: JSON.stringify({ v: 2, updatedAt: Date.now(), sessions: indexFiles }) });
+
+  // 云端墓碑：只增不减（云端旧 ∪ 本地墓碑），只有新增时才写
+  if (newTombIds.length) {
+    const mergedTomb = Object.assign({}, remoteTomb, localTomb);
+    files.push({
+      path: TOMBSTONE_PATH,
+      content: JSON.stringify({ v: 1, updatedAt: Date.now(), ids: mergedTomb }),
+    });
+  }
 
   const api = (p, init) => ghJson(p, token, Object.assign({ headers: HEADERS_JSON(token) }, init || {}));
 
@@ -644,7 +720,7 @@ export async function pushIncremental({ token, repo, password, sessions, force =
   // 本机确认拥有的会话 = 本次上传的会话（云端并集里远端独有的 id 不在本机，不能记进 manifest，
   // 否则下次 push 会把它们当成「本地已删除」而从云端删掉）
   saveManifest(repo, current, config);
-  return { skipped: false, changed: changed.length, removed: removed.length, bytes };
+  return { skipped: false, changed: changed.length, removed: removed.length, tombstones: newTombIds.length, bytes };
 }
 
 /** 增量拉取：先读清单，只下载本地缺的或更新的会话 */
@@ -732,12 +808,18 @@ export async function pullIncremental({ token, repo, password, localSessions, on
   // 不写的话 prev 与云端不同构：本地删除不会再传播到云端（removed 算不出来），
   // 云端已删除 / 未上传的条目会被反复判定，产生幽灵条目和重复全量上传。
   saveManifest(repo, remoteFiles);
+  // 云端墓碑（只增不减）一并带回：调用方据此删除本地匹配的会话
+  let tombIds = [];
+  try {
+    tombIds = Object.keys(await readRemoteTombstones(token, repo));
+  } catch { /* 墓碑读不到不影响本次拉取 */ }
   return {
     sessions: merged.sessions,
     added: merged.added,
     updated: merged.updated,
     downloaded: downloaded.length,
     legacy: false,
+    tombstones: tombIds,
   };
 }
 

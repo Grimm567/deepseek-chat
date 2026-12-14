@@ -2,7 +2,7 @@ import { renderMarkdown, renderBlocks, setBoldLimit, setCustomSyntax } from './m
 import { streamMessage, verifyKey, ApiError, DEFAULT_BASE_URL, DEFAULT_MODEL } from './api.js';
 import * as db from './db.js';
 import { exportArchive, importArchive } from './backup.js';
-import { pushIncremental, pullIncremental, mergeSessions, fetchRemoteIndex, getSyncedFiles } from './sync.js';
+import { pushIncremental, pullIncremental, mergeSessions, fetchRemoteIndex, getSyncedFiles, addLocalTombstone, fetchRemoteTombstones } from './sync.js';
 
 /* ------------------------------ 设置 ------------------------------ */
 
@@ -320,6 +320,17 @@ function persist(session) {
   scheduleAutoSync();
 }
 
+/**
+ * 本地删除了会话：把 id 记进本地墓碑（只增不减，不与云端同步）。
+ * 下次同步时只把「云端墓碑里还没有的 id」追加进云端墓碑；
+ * 删除本地则只依据云端墓碑，绝不用「云端清单缺文件」判断。
+ */
+function recordDeletedSessions(ids) {
+  const cfg = syncConfig();
+  if (!cfg.repo) return;
+  for (const id of ids || []) addLocalTombstone(cfg.repo, id);
+}
+
 /* ------------------------------ 草稿 ------------------------------ */
 
 const draftTimers = new Map();
@@ -545,6 +556,7 @@ async function deleteSelected() {
   if (ids.includes(state.currentId)) state.currentId = null;
   exitSelectMode();
   renderAll();
+  recordDeletedSessions(ids);
   scheduleAutoSync();
   toast(`已删除 ${ids.length} 个对话`);
 }
@@ -589,6 +601,7 @@ function openSessionMenu(session) {
         state.sessions = state.sessions.filter((s) => s.id !== session.id);
         if (state.currentId === session.id) state.currentId = null;
         renderAll();
+        recordDeletedSessions([session.id]);
         scheduleAutoSync();
       },
     },
@@ -3134,8 +3147,13 @@ async function autoPullTick() {
       if (!local || remoteUpd > localUpd) toDownload.push(id);
       else if (localUpd > remoteUpd) conflicts.push(id);
     }
-    // 云端删除：上次同步过、本地还在、云端清单里已经没有
-    const deleted = Object.keys(syncedFiles).filter((id) => !(id in remote) && localMap.has(id));
+    // 云端墓碑：只增不减的删除记录。删除本地只看它；「云端清单缺文件」一律不删本地
+    // （本地新建、还没来得及上传的会话就是这种情况，不能当删除处理）。
+    let tombIds = [];
+    try {
+      const tombstones = await fetchRemoteTombstones({ token: cfg.token, repo: cfg.repo });
+      tombIds = Object.keys(tombstones || {}).filter((id) => localMap.has(id));
+    } catch { /* 墓碑读不到就下一轮再试 */ }
 
     // 冲突分类（以前这里弹一个阻塞 confirm，而且每 10 秒弹一次，根本没法用）：
     // - 本地在上次同步后又改过（localUpd > 已同步时间）：就是「刚改完还没推上去」，
@@ -3151,7 +3169,7 @@ async function autoPullTick() {
       else cloudWins.add(id);
     }
 
-    if (!toDownload.length && !localWins.length && !cloudWins.size && !deleted.length) {
+    if (!toDownload.length && !localWins.length && !cloudWins.size && !tombIds.length) {
       lastConflictNotice = '';
       return;
     }
@@ -3176,9 +3194,9 @@ async function autoPullTick() {
       if (cloudWins.size) toast(`已用云端版本覆盖本地 ${cloudWins.size} 个会话`, 4000);
     }
 
-    if (deleted.length) {
-      // 拉取期间本地可能又改过：按最新列表再确认一次确实还在
-      const present = deleted.filter((id) => state.sessions.some((s) => s.id === id));
+    if (tombIds.length) {
+      // 只按云端墓碑删除本地匹配的会话（删除记录只增不减）
+      const present = tombIds.filter((id) => state.sessions.some((s) => s.id === id));
       if (present.length) {
         const idSet = new Set(present);
         for (const id of present) {
@@ -3188,7 +3206,7 @@ async function autoPullTick() {
         state.sessions = state.sessions.filter((s) => !idSet.has(s.id));
         if (state.currentId && idSet.has(state.currentId)) state.currentId = null;
         renderAll();
-        toast(`已同步删除 ${present.length} 个会话`, 3000);
+        toast(`已按云端删除记录删除 ${present.length} 个会话`, 3000);
       }
     }
 
@@ -3227,9 +3245,24 @@ async function doSyncPull() {
     }));
     // 同上：基于拉取期间最新的 state.sessions 合并，而不是无条件覆盖
     const applied = await applyPullResult(result.sessions, null);
+    // 云端墓碑：只按它删除本地匹配的会话
+    let tombRemoved = 0;
+    const tombSet = new Set(result.tombstones || []);
+    if (tombSet.size) {
+      const doomed = state.sessions.filter((s) => tombSet.has(s.id)).map((s) => s.id);
+      for (const id of doomed) {
+        stopStream(id);
+        await db.deleteSession(id).catch(() => {});
+      }
+      if (doomed.length) {
+        const idSet = new Set(doomed);
+        state.sessions = state.sessions.filter((s) => !idSet.has(s.id));
+        tombRemoved = doomed.length;
+      }
+    }
     state.currentId = null;
     renderAll();
-    toast(`拉取完成：新增 ${applied.added}，更新 ${applied.updated}，下载 ${result.downloaded} 个文件${result.legacy ? '（旧版数据）' : ''}`, 6000);
+    toast(`拉取完成：新增 ${applied.added}，更新 ${applied.updated}，下载 ${result.downloaded} 个文件${tombRemoved ? `，按云端删除记录删了 ${tombRemoved} 个` : ''}${result.legacy ? '（旧版数据）' : ''}`, 6000);
   } catch (err) {
     toast('拉取失败：' + (err.message || err), 8000);
   }
@@ -3357,6 +3390,7 @@ async function doCleanupDelete() {
   state.sessions = state.sessions.filter((s) => !idSet.has(s.id));
   if (state.currentId && idSet.has(state.currentId)) state.currentId = null;
   renderAll();
+  recordDeletedSessions(ids);
   scheduleAutoSync();
   closeCleanup();
   toast(`已删除 ${removed} 个会话`);
