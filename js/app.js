@@ -2,7 +2,7 @@ import { renderMarkdown, renderBlocks, setBoldLimit, setCustomSyntax } from './m
 import { streamMessage, verifyKey, ApiError, DEFAULT_BASE_URL, DEFAULT_MODEL } from './api.js';
 import * as db from './db.js';
 import { exportArchive, importArchive } from './backup.js';
-import { pushIncremental, pullIncremental, mergeSessions, fetchRemoteIndex, getSyncedFiles, addLocalTombstone, fetchRemoteTombstones } from './sync.js';
+import { pushIncremental, pullIncremental, mergeSessions, fetchRemoteIndex, getSyncedFiles, addLocalTombstone, fetchRemoteTombstones, getLocalTombstoneIds } from './sync.js';
 
 /* ------------------------------ 设置 ------------------------------ */
 
@@ -3145,13 +3145,15 @@ async function autoPullTick() {
     // 云端墓碑：只增不减的删除记录。删除本地只看它；「云端清单缺文件」一律不删本地
     // （本地新建、还没来得及上传的会话就是这种情况，不能当删除处理）。
     // 墓碑里的会话不下载也不判冲突：否则会出现「下载→墓碑删除→下一轮再下载」的循环。
-    let tombSet = new Set();
+    // 云端墓碑 + 本地墓碑：本地刚删除、云端墓碑还没更新（推送有 5 秒防抖）时，
+    // 拉取不能把刚删掉的会话又下载回来。本地墓碑读取不需要网络，先放进去。
+    const tombSet = new Set(getLocalTombstoneIds(cfg.repo));
     let tombIds = [];
     try {
       const tombstones = await fetchRemoteTombstones({ token: cfg.token, repo: cfg.repo });
-      tombSet = new Set(Object.keys(tombstones || {}));
-      tombIds = [...tombSet].filter((id) => localMap.has(id));
-    } catch { /* 墓碑读不到就下一轮再试 */ }
+      for (const id of Object.keys(tombstones || {})) tombSet.add(id);
+    } catch { /* 墓碑读不到就下一轮再试（本地墓碑仍生效） */ }
+    tombIds = [...tombSet].filter((id) => localMap.has(id));
 
     const toDownload = [];
     const conflicts = [];
@@ -3259,7 +3261,7 @@ async function doSyncPull() {
     const applied = await applyPullResult(result.sessions, null);
     // 云端墓碑：只按它删除本地匹配的会话
     let tombRemoved = 0;
-    const tombSet = new Set(result.tombstones || []);
+    const tombSet = new Set([...(result.tombstones || []), ...getLocalTombstoneIds(cfg.repo)]);
     if (tombSet.size) {
       const doomed = state.sessions.filter((s) => tombSet.has(s.id)).map((s) => s.id);
       for (const id of doomed) {

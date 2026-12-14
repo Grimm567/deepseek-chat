@@ -817,6 +817,11 @@ export async function pullIncremental({ token, repo, password, localSessions, on
   try {
     tomb = await readRemoteTombstones(token, repo);
   } catch { /* 墓碑读不到不影响本次拉取 */ }
+  // 本地墓碑也合并进来：本地刚删除、云端墓碑还没来得及更新（5 秒推送防抖）时，
+  // 拉取不能把刚删掉的会话又下载回来
+  for (const id of Object.keys(loadLocalTombstones(repo))) {
+    if (!(id in tomb)) tomb[id] = Date.now();
+  }
   const localMap = new Map(local.map((s) => [s.id, s]));
   const need = Object.keys(remoteFiles).filter((id) => {
     if (Object.prototype.hasOwnProperty.call(tomb, id)) return false;
@@ -866,4 +871,9 @@ export async function fetchRemoteIndex({ token, repo }) {
 /** 本机上次成功同步的清单：用来区分「云端已删除」和「本地还没上传」 */
 export function getSyncedFiles(repo) {
   return loadManifest(repo).files || {};
+}
+
+/** 本地墓碑里的 id（只读）：拉取时连同云端墓碑一起过滤，避免刚删的会话被下载回来 */
+export function getLocalTombstoneIds(repo) {
+  return Object.keys(loadLocalTombstones(repo));
 }
