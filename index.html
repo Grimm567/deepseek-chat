@@ -284,6 +284,10 @@
             <span>自动同步（静默推送）</span>
             <input id="setAutoSync" type="checkbox" checked>
           </label>
+          <label class="field field-switch">
+            <span>自动同步提示（关掉后不弹提示）</span>
+            <input id="setSyncNotify" type="checkbox" checked>
+          </label>
           <p class="hint">自动同步：任何修改后静默 5 秒自动推送一次增量，电脑和手机都生效；失败不打扰，连续失败才提示。关闭后只能手动点「上传到仓库」。</p>
 
           <p class="hint">关闭图片同步后只传文字：体积从几百 MB 降到几 MB。需要图片跨设备时再打开，但数据可能超过 GitHub 单文件 100MB 上限，建议先清理旧会话。</p>
@@ -307,7 +311,7 @@
           <p class="hint">Safari 打开本页 → 分享 → 添加到主屏幕。安装后数据不会被系统定期清理，界面也没有地址栏。</p>
         </div>
 
-        <p class="hint app-version" id="appVersion">当前版本：0.27</p>
+        <p class="hint app-version" id="appVersion">当前版本：0.28</p>
       </div>
       <div class="modal-foot">
         <button class="primary-btn" id="btnSaveSettings">保存</button>

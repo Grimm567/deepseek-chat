@@ -34,6 +34,8 @@ const DEFAULTS = {
   syncImages: true,
   // 自动同步：任何修改都在几秒后自动推送一次增量（电脑和手机都生效）
   autoSync: true,
+  // 自动同步/自动下载时的提示弹窗（可关）；手动上传/拉取的提示不受影响
+  syncNotify: true,
 };
 
 function loadSettings() {
@@ -2854,6 +2856,8 @@ function openSettings() {
     if (syncImages) syncImages.checked = !!state.settings.syncImages;
     const autoSync = document.getElementById('setAutoSync');
     if (autoSync) autoSync.checked = state.settings.autoSync !== false;
+    const syncNotify = document.getElementById('setSyncNotify');
+    if (syncNotify) syncNotify.checked = state.settings.syncNotify !== false;
   } catch (err) {
     console.error('填充设置失败', err);
   }
@@ -2901,6 +2905,7 @@ async function saveSettingsFromForm() {
     syncPass: $('setSyncPass').value,
     syncImages: !!($('setSyncImages') && $('setSyncImages').checked),
     autoSync: !!($('setAutoSync') && $('setAutoSync').checked),
+    syncNotify: !!($('setSyncNotify') && $('setSyncNotify').checked),
   });
   saveSettings();
   applyTheme();
@@ -3054,6 +3059,12 @@ function scheduleAutoSync() {
   autoSyncTimer = setTimeout(runAutoSync, 5000);
 }
 
+/** 自动同步/自动下载的提示：设置里可以关掉；手动点上传/拉取的提示不受影响 */
+function syncToast(message, ms) {
+  if (state.settings.syncNotify === false) return;
+  toast(message, ms);
+}
+
 async function runAutoSync() {
   // 定时器已经触发，先清掉句柄（否则外面无法判断「本轮推送是否还在排队」）
   autoSyncTimer = 0;
@@ -3074,7 +3085,7 @@ async function runAutoSync() {
     autoSyncFails += 1;
     if (autoSyncFails >= 3) {
       autoSyncFails = 0;
-      toast('自动同步失败（已重试多次）：' + (err.message || err), 5000);
+      syncToast('自动同步失败（已重试多次）：' + (err.message || err), 5000);
     }
   } finally {
     autoSyncBusy = false;
@@ -3204,8 +3215,8 @@ async function autoPullTick() {
       });
       await applyPullResult(pulled.sessions, cloudWins);
       renderAll();
-      if (pulled.downloaded) toast(`已自动下载 ${pulled.downloaded} 个会话`, 3000);
-      if (cloudWins.size) toast(`已用云端版本覆盖本地 ${cloudWins.size} 个会话`, 4000);
+      if (pulled.downloaded) syncToast(`已自动下载 ${pulled.downloaded} 个会话`, 3000);
+      if (cloudWins.size) syncToast(`已用云端版本覆盖本地 ${cloudWins.size} 个会话`, 4000);
     }
 
     if (tombIds.length) {
@@ -3220,7 +3231,7 @@ async function autoPullTick() {
         state.sessions = state.sessions.filter((s) => !idSet.has(s.id));
         if (state.currentId && idSet.has(state.currentId)) state.currentId = null;
         renderAll();
-        toast(`已按云端删除记录删除 ${present.length} 个会话`, 3000);
+        syncToast(`已按云端删除记录删除 ${present.length} 个会话`, 3000);
       }
     }
 
@@ -3232,7 +3243,7 @@ async function autoPullTick() {
         const names = localWins.slice(0, 3)
           .map((id) => (localMap.get(id) || {}).title || '未命名')
           .join('、');
-        toast(`云端有 ${localWins.length} 个会话比本地旧（${names}），已保留本地版本并自动上传`, 5000);
+        syncToast(`云端有 ${localWins.length} 个会话比本地旧（${names}），已保留本地版本并自动上传`, 5000);
       }
       scheduleAutoSync();
     } else {
