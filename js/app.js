@@ -30,8 +30,8 @@ const DEFAULTS = {
   syncRepo: '',
   syncPath: 'sync.json',
   syncPass: '',
-  // 同步时是否包含图片：默认关闭，只同步文字（数据带图片很容易超过 GitHub 单文件 100MB 上限）
-  syncImages: false,
+  // 同步时是否包含图片：默认打开（体积大时可在设置里关掉只同步文字）
+  syncImages: true,
   // 自动同步：任何修改都在几秒后自动推送一次增量（电脑和手机都生效）
   autoSync: true,
 };
@@ -3090,6 +3090,10 @@ function startAutoPull() {
   if (autoPullTimer) return;
   setTimeout(autoPullTick, 4000);
   autoPullTimer = setInterval(autoPullTick, AUTO_PULL_INTERVAL);
+  // 切回前台时立刻补一次检测：后台标签页的定时器会被浏览器节流/暂停
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') setTimeout(autoPullTick, 500);
+  });
 }
 
 /**
@@ -3406,19 +3410,18 @@ async function doImport(file) {  try {
     const imported = await importArchive(file);
     // 兜底：老数据里可能缺少 parentId（会被当成同一父节点下的分支），这里补成线性链
     migrateSessions(imported);
+    // 本地导入只增加、不更新：每次导入都生成全新的会话 id（不复用归档里的 id）。
+    // 1) 归档里的会话可能早已被删除（id 在云端墓碑里），复用 id 会在下次同步时被墓碑删掉；
+    // 2) 离线导入时不知道云端墓碑，只有换 id 才能保证联网后不被删；
+    // 3) 多次导入同一归档 → 每次不同 id → 可以反复“复活”，不会只生效一次。
+    // 更新会话只能通过云端同步。
+    const now = Date.now();
     let added = 0;
-    let merged = 0;
     for (const session of imported) {
-      const existing = state.sessions.find((s) => s.id === session.id);
-      if (existing) {
-        if (session.updatedAt > existing.updatedAt) {
-          Object.assign(existing, session);
-          merged += 1;
-        }
-      } else {
-        state.sessions.push(session);
-        added += 1;
-      }
+      session.id = db.newId();
+      session.updatedAt = now;
+      state.sessions.push(session);
+      added += 1;
     }
     state.sessions.sort((a, b) => {
       if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
@@ -3427,7 +3430,8 @@ async function doImport(file) {  try {
     for (const s of imported) await db.putSession(s).catch(() => {});
     state.currentId = null;
     renderAll();
-    toast(`导入完成：新增 ${added}，更新 ${merged}`);
+    scheduleAutoSync();
+    toast(`导入完成：新增 ${added} 个会话（已生成新编号，不会覆盖已有会话）`, 4000);
   } catch (err) {
     toast('导入失败：' + (err.message || err), 5000);
   }

@@ -407,13 +407,14 @@ export function addLocalTombstone(repo, id) {
 
 /** 读云端墓碑：{ [id]: 时间 }；没有文件返回 {} */
 async function readRemoteTombstones(token, repo) {
+  // 轻量查询用短超时（15 秒）：10 秒轮询万一网络卡住，不能挂 120 秒把自动同步拖死
   const res = await ghFetch(`/repos/${repo}/contents/${TOMBSTONE_PATH}`, token, {
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/vnd.github.raw',
       'X-GitHub-Api-Version': '2022-11-28',
     },
-  });
+  }, 15000);
   if (res.status === 404) return {};
   if (!res.ok) throw ghError(res, '读取云端墓碑');
   try {
@@ -503,13 +504,14 @@ async function configFingerprint(password, includeImages, previous, sessions) {
 
 /** 读取云端 index.json 清单：{ [id]: updatedAt }；没有清单返回 null（不能返回 {}，要区分「不存在」） */
 async function readRemoteIndex(token, repo) {
+  // 轻量查询用短超时（15 秒），避免轮询被慢请求长时间挂住
   const res = await ghFetch(`/repos/${repo}/contents/${INDEX_PATH}`, token, {
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/vnd.github.raw',
       'X-GitHub-Api-Version': '2022-11-28',
     },
-  });
+  }, 15000);
   if (res.status === 404) return null;
   if (!res.ok) throw ghError(res, '读取云端清单');
   try {
@@ -595,16 +597,31 @@ export async function pushIncremental({ token, repo, password, sessions, force =
   const remoteKnown = remoteFiles || {};
   const remoteHas = (id) => Object.prototype.hasOwnProperty.call(remoteKnown, id);
 
-  // 墓碑：云端只增不减；本地墓碑里「云端还没有的 id」追加进去
+  // 墓碑：云端只增不减（但超过 3 个月的旧条目在 push 时清理）；本地墓碑里
+  // 「云端还没有的 id」追加进去。本地墓碑本身只增不减，只是超过 3 个月的
+  // 不再参与「追加到云端」和「过滤上传」，避免把刚剪掉的旧 id 又加回去。
   step('读取云端墓碑…');
   const remoteTomb = await readRemoteTombstones(token, repo);
   const localTomb = loadLocalTombstones(repo);
-  const newTombIds = Object.keys(localTomb).filter((id) => !(id in remoteTomb));
+  const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+  const nowMs = Date.now();
+  const fresh = (ts) => nowMs - Number(ts || 0) < TOMBSTONE_TTL_MS;
+  const keptRemoteTomb = {};
+  let prunedTomb = 0;
+  for (const [id, ts] of Object.entries(remoteTomb)) {
+    if (fresh(ts)) keptRemoteTomb[id] = ts;
+    else prunedTomb += 1;
+  }
+  const recentLocalTomb = {};
+  for (const [id, ts] of Object.entries(localTomb)) {
+    if (fresh(ts)) recentLocalTomb[id] = ts;
+  }
+  const newTombIds = Object.keys(recentLocalTomb).filter((id) => !(id in keptRemoteTomb));
 
   // 墓碑里的 id = 已删除：本机残留也不能再上传、再写进清单。
   // 否则带着旧数据的设备一推送就把已删会话写回云端，另一台设备就会
   // 「下载 → 墓碑删除 → 再下载」无限循环。
-  const tombAll = Object.assign({}, remoteTomb, localTomb);
+  const tombAll = Object.assign({}, keptRemoteTomb, recentLocalTomb);
   const inTomb = (id) => Object.prototype.hasOwnProperty.call(tombAll, id);
   const liveList = list.filter((s) => s && s.id != null && !inTomb(s.id));
   for (const id of Object.keys(current)) if (inTomb(id)) delete current[id];
@@ -625,7 +642,7 @@ export async function pushIncremental({ token, repo, password, sessions, force =
   // removed 必须同时满足：本机上次同步过、本次会话里没有、云端清单里还在。
   // 只用本机 manifest 判断会把「另一台设备独有、本机还没拉下来」的会话也删掉。
   const removed = Object.keys(prev).filter((id) => !(id in current) && remoteHas(id));
-  if (!force && !configChanged && !changed.length && !removed.length && !newTombIds.length) {
+  if (!force && !configChanged && !changed.length && !removed.length && !newTombIds.length && !prunedTomb) {
     // 旧版清单没有指纹时顺手补记一次，否则以后改密码 / 切开关永远检测不到
     if (!manifest.config || manifest.config.key !== config.key) saveManifest(repo, prev, config);
     return { skipped: true, changed: 0, removed: 0, tombstones: 0, bytes: 0 };
@@ -650,9 +667,9 @@ export async function pushIncremental({ token, repo, password, sessions, force =
   // 清单只放 id 和更新时间，不含聊天内容，便于拉取时直接比对
   files.push({ path: INDEX_PATH, content: JSON.stringify({ v: 2, updatedAt: Date.now(), sessions: indexFiles }) });
 
-  // 云端墓碑：只增不减（云端旧 ∪ 本地墓碑），只有新增时才写
-  if (newTombIds.length) {
-    const mergedTomb = Object.assign({}, remoteTomb, localTomb);
+  // 云端墓碑：只增不减（旧条目按 3 个月清理），只有新增或剪枝时才写
+  if (newTombIds.length || prunedTomb) {
+    const mergedTomb = Object.assign({}, keptRemoteTomb, recentLocalTomb);
     files.push({
       path: TOMBSTONE_PATH,
       content: JSON.stringify({ v: 1, updatedAt: Date.now(), ids: mergedTomb }),
