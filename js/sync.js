@@ -2,6 +2,8 @@
 // 数据可用密码做端到端加密（AES-GCM + PBKDF2），仓库里只存密文。
 // 只用 GitHub REST API，不依赖任何自建服务。
 
+import { putObject, getObject, deleteObject } from './oss.js';
+
 const API = 'https://api.github.com';
 const ITERATIONS = 150000;
 
@@ -876,4 +878,172 @@ export function getSyncedFiles(repo) {
 /** 本地墓碑里的 id（只读）：拉取时连同云端墓碑一起过滤，避免刚删的会话被下载回来 */
 export function getLocalTombstoneIds(repo) {
   return Object.keys(loadLocalTombstones(repo));
+}
+
+/* ------------------------------ OSS 同步（S3 兼容接口） ------------------------------ */
+
+/** 读取 OSS 对象文本；404 返回 null */
+async function ossGetText(config, key) {
+  const res = await getObject(config, key);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new SyncError(`读取云端 ${key} 失败：HTTP ${res.status}`, res.status);
+  return await res.text();
+}
+
+/** 写入 OSS 对象 */
+async function ossPutText(config, key, text) {
+  const res = await putObject(config, key, text);
+  if (!res.ok) {
+    let detail = '';
+    try { detail = (await res.text()).slice(0, 300); } catch { /* ignore */ }
+    throw new SyncError(`写入云端 ${key} 失败：HTTP ${res.status}${detail ? '（' + detail + '）' : ''}`, res.status);
+  }
+}
+
+async function ossDeleteKey(config, key) {
+  const res = await deleteObject(config, key);
+  if (!res.ok && res.status !== 404) throw new SyncError(`删除云端 ${key} 失败：HTTP ${res.status}`, res.status);
+}
+
+async function ossReadJson(config, key) {
+  const text = await ossGetText(config, key);
+  if (text === null) return null;
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+export async function fetchOssIndex({ config }) {
+  const data = await ossReadJson(config, INDEX_PATH);
+  const files = data && data.sessions;
+  if (!files || typeof files !== 'object' || Array.isArray(files)) return null;
+  return files;
+}
+
+export async function fetchOssTombstones({ config }) {
+  const data = await ossReadJson(config, TOMBSTONE_PATH);
+  const ids = data && data.ids;
+  if (ids && typeof ids === 'object' && !Array.isArray(ids)) return ids;
+  return {};
+}
+
+export async function pushOss({ config, password, sessions, force = false, includeImages, onStep }) {
+  if (!config || !config.bucket || !config.accessKey) throw new SyncError('OSS 配置不完整');
+  const step = (m) => { if (typeof onStep === 'function') onStep(m); };
+  const list = Array.isArray(sessions) ? sessions : [];
+  const repo = 'oss:' + config.bucket;
+
+  const manifest = loadManifest(repo);
+  const prev = manifest.files || {};
+  const current = {};
+  for (const s of list) { if (s && s.id != null) current[s.id] = s.updatedAt || 0; }
+
+  step('读取云端清单…');
+  const remoteFiles = await fetchOssIndex({ config });
+  const remoteKnown = remoteFiles || {};
+  const remoteHas = (id) => Object.prototype.hasOwnProperty.call(remoteKnown, id);
+
+  step('读取云端墓碑…');
+  const remoteTomb = await fetchOssTombstones({ config });
+  const localTomb = loadLocalTombstones(repo);
+  const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+  const nowMs = Date.now();
+  const fresh = (ts) => nowMs - Number(ts || 0) < TOMBSTONE_TTL_MS;
+  const keptRemoteTomb = {};
+  let prunedTomb = 0;
+  for (const [id, ts] of Object.entries(remoteTomb)) {
+    if (fresh(ts)) keptRemoteTomb[id] = ts; else prunedTomb += 1;
+  }
+  const recentLocalTomb = {};
+  for (const [id, ts] of Object.entries(localTomb)) if (fresh(ts)) recentLocalTomb[id] = ts;
+  const newTombIds = Object.keys(recentLocalTomb).filter((id) => !(id in keptRemoteTomb));
+
+  const tombAll = Object.assign({}, keptRemoteTomb, recentLocalTomb);
+  const inTomb = (id) => Object.prototype.hasOwnProperty.call(tombAll, id);
+  const liveList = list.filter((s) => s && s.id != null && !inTomb(s.id));
+  for (const id of Object.keys(current)) if (inTomb(id)) delete current[id];
+
+  const configInfo = await configFingerprint(password, includeImages, manifest.config || null, list);
+  const configChanged = !!(manifest.config && manifest.config.key && manifest.config.key !== configInfo.key);
+
+  step('对比变化…');
+  const changed = liveList.filter((s) => {
+    if (!s || s.id == null) return false;
+    if (force || configChanged) return true;
+    if (!remoteHas(s.id)) return true;
+    return (s.updatedAt || 0) > (remoteKnown[s.id] || 0);
+  });
+  const changedIds = new Set(changed.map((s) => s.id));
+  // 删除云端对象只由本地墓碑驱动（与 GitHub 后端一致）
+  const removed = Object.keys(recentLocalTomb).filter((id) => remoteHas(id));
+  if (!force && !configChanged && !changed.length && !removed.length && !newTombIds.length && !prunedTomb) {
+    if (!manifest.config || manifest.config.key !== configInfo.key) saveManifest(repo, prev, configInfo);
+    return { skipped: true, changed: 0, removed: 0, tombstones: 0, bytes: 0 };
+  }
+
+  step(`上传文件（${changed.length + 1} 个）…`);
+  let bytes = 0;
+  for (const s of changed) {
+    const text = await packSession(s, password);
+    bytes += text.length;
+    await ossPutText(config, sessionPath(s.id), text);
+  }
+  const indexFiles = Object.assign({}, remoteKnown);
+  for (const s of liveList) {
+    const id = s.id;
+    indexFiles[id] = changedIds.has(id) ? (s.updatedAt || 0) : (remoteKnown[id] || 0);
+  }
+  for (const id of removed) delete indexFiles[id];
+  for (const id of Object.keys(tombAll)) delete indexFiles[id];
+  const indexText = JSON.stringify({ v: 2, updatedAt: Date.now(), sessions: indexFiles });
+  bytes += indexText.length;
+  await ossPutText(config, INDEX_PATH, indexText);
+
+  if (newTombIds.length || prunedTomb) {
+    const mergedTomb = Object.assign({}, keptRemoteTomb, recentLocalTomb);
+    await ossPutText(config, TOMBSTONE_PATH, JSON.stringify({ v: 1, updatedAt: Date.now(), ids: mergedTomb }));
+  }
+  for (const id of removed) await ossDeleteKey(config, sessionPath(id));
+
+  saveManifest(repo, current, configInfo);
+  return { skipped: false, changed: changed.length, removed: removed.length, tombstones: newTombIds.length, bytes };
+}
+
+export async function pullOss({ config, password, localSessions, onStep }) {
+  if (!config || !config.bucket || !config.accessKey) throw new SyncError('OSS 配置不完整');
+  const step = (m) => { if (typeof onStep === 'function') onStep(m); };
+  const local = Array.isArray(localSessions) ? localSessions : [];
+  const repo = 'oss:' + config.bucket;
+
+  step('读取清单…');
+  const remoteFiles = await fetchOssIndex({ config });
+  if (!remoteFiles) throw new SyncError('云端还没有同步数据');
+
+  const tomb = await fetchOssTombstones({ config });
+  for (const id of Object.keys(loadLocalTombstones(repo))) if (!(id in tomb)) tomb[id] = Date.now();
+  const tombSet = new Set(Object.keys(tomb));
+
+  const localMap = new Map(local.map((s) => [s.id, s]));
+  const need = Object.keys(remoteFiles).filter((id) => {
+    if (tombSet.has(id)) return false;
+    const item = localMap.get(id);
+    return !item || (item.updatedAt || 0) < (remoteFiles[id] || 0);
+  });
+
+  step(`下载变化会话（${need.length} 个）…`);
+  const downloaded = [];
+  for (const id of need) {
+    const text = await ossGetText(config, sessionPath(id));
+    if (!text) continue;
+    try { downloaded.push(await unpackSession(text, password)); }
+    catch (err) { if (err instanceof SyncError) throw err; throw new SyncError(`会话 ${id} 的数据损坏`); }
+  }
+  const merged = mergeSessions(local, downloaded);
+  saveManifest(repo, remoteFiles);
+  return {
+    sessions: merged.sessions,
+    added: merged.added,
+    updated: merged.updated,
+    downloaded: downloaded.length,
+    legacy: false,
+    tombstones: [...tombSet],
+  };
 }

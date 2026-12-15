@@ -2,7 +2,7 @@ import { renderMarkdown, renderBlocks, setBoldLimit, setCustomSyntax } from './m
 import { streamMessage, verifyKey, ApiError, DEFAULT_BASE_URL, DEFAULT_MODEL } from './api.js';
 import * as db from './db.js';
 import { exportArchive, importArchive } from './backup.js';
-import { pushIncremental, pullIncremental, mergeSessions, fetchRemoteIndex, getSyncedFiles, addLocalTombstone, fetchRemoteTombstones, getLocalTombstoneIds } from './sync.js';
+import { pushIncremental, pullIncremental, mergeSessions, fetchRemoteIndex, getSyncedFiles, addLocalTombstone, fetchRemoteTombstones, getLocalTombstoneIds, pushOss, pullOss, fetchOssIndex, fetchOssTombstones } from './sync.js';
 
 /* ------------------------------ 设置 ------------------------------ */
 
@@ -25,11 +25,17 @@ const DEFAULTS = {
   // 自定义语法总开关：关掉后 {档位|颜色:文字} 与 4 星以上档位都不渲染，提示词也不带这段
   customSyntax: true,
   msgScale: 1,
-  // 消息同步（GitHub 私有仓库）
+  // 消息同步（GitHub 私有仓库 / 阿里云 OSS）
+  syncBackend: 'github',
   syncToken: '',
   syncRepo: '',
   syncPath: 'sync.json',
   syncPass: '',
+  ossEndpoint: '',
+  ossBucket: '',
+  ossRegion: 'oss-cn-shanghai',
+  ossKey: '',
+  ossSecret: '',
   // 同步时是否包含图片：默认打开（体积大时可在设置里关掉只同步文字）
   syncImages: true,
   // 自动同步：任何修改都在几秒后自动推送一次增量（电脑和手机都生效）
@@ -2858,6 +2864,18 @@ function openSettings() {
     if (autoSync) autoSync.checked = state.settings.autoSync !== false;
     const syncNotify = document.getElementById('setSyncNotify');
     if (syncNotify) syncNotify.checked = state.settings.syncNotify !== false;
+    const syncBackend = document.getElementById('setSyncBackend');
+    if (syncBackend) syncBackend.value = state.settings.syncBackend || 'github';
+    const ossEndpoint = document.getElementById('setOssEndpoint');
+    if (ossEndpoint) ossEndpoint.value = state.settings.ossEndpoint || '';
+    const ossBucket = document.getElementById('setOssBucket');
+    if (ossBucket) ossBucket.value = state.settings.ossBucket || '';
+    const ossRegion = document.getElementById('setOssRegion');
+    if (ossRegion) ossRegion.value = state.settings.ossRegion || '';
+    const ossKey = document.getElementById('setOssKey');
+    if (ossKey) ossKey.value = state.settings.ossKey || '';
+    const ossSecret = document.getElementById('setOssSecret');
+    if (ossSecret) ossSecret.value = state.settings.ossSecret || '';
   } catch (err) {
     console.error('填充设置失败', err);
   }
@@ -2906,6 +2924,12 @@ async function saveSettingsFromForm() {
     syncImages: !!($('setSyncImages') && $('setSyncImages').checked),
     autoSync: !!($('setAutoSync') && $('setAutoSync').checked),
     syncNotify: !!($('setSyncNotify') && $('setSyncNotify').checked),
+    syncBackend: ($('setSyncBackend') && $('setSyncBackend').value) || 'github',
+    ossEndpoint: $('setOssEndpoint') ? $('setOssEndpoint').value.trim() : '',
+    ossBucket: $('setOssBucket') ? $('setOssBucket').value.trim() : '',
+    ossRegion: $('setOssRegion') ? $('setOssRegion').value.trim() : '',
+    ossKey: $('setOssKey') ? $('setOssKey').value.trim() : '',
+    ossSecret: $('setOssSecret') ? $('setOssSecret').value : '',
   });
   saveSettings();
   applyTheme();
@@ -2976,31 +3000,78 @@ function syncConfig() {
     const node = document.getElementById(id);
     return node ? (node.value || '').trim() : null;
   };
+  const formValue = (id) => {
+    if (!formMode) return null;
+    const node = document.getElementById(id);
+    return node ? (node.value || '') : null;
+  };
   const formChecked = (id) => {
     if (!formMode) return null;
     const node = document.getElementById(id);
     return node ? !!node.checked : null;
   };
+  const backend = formText('setSyncBackend') || state.settings.syncBackend || 'github';
+  const images = formChecked('setSyncImages');
+  const includeImages = images !== null ? images : !!state.settings.syncImages;
+  const passNode = formMode ? document.getElementById('setSyncPass') : null;
+  const password = passNode ? passNode.value : (state.settings.syncPass || '');
+
+  if (backend === 'oss') {
+    const endpoint = formText('setOssEndpoint') ?? state.settings.ossEndpoint ?? '';
+    const bucket = formText('setOssBucket') ?? state.settings.ossBucket ?? '';
+    const region = formText('setOssRegion') || state.settings.ossRegion || 'oss-cn-shanghai';
+    const accessKey = formText('setOssKey') ?? state.settings.ossKey ?? '';
+    const secretKey = formValue('setOssSecret') ?? state.settings.ossSecret ?? '';
+    return {
+      backend: 'oss',
+      endpoint,
+      bucket,
+      region,
+      accessKey,
+      secretKey,
+      password,
+      includeImages,
+      repo: 'oss:' + bucket,
+    };
+  }
+
   const token = formText('setSyncToken');
   const repo = formText('setSyncRepo');
   const path = formText('setSyncPath');
-  const images = formChecked('setSyncImages');
-  const passNode = formMode ? document.getElementById('setSyncPass') : null;
   return {
+    backend: 'github',
     token: token !== null ? token : (state.settings.syncToken || ''),
     repo: repo !== null ? repo : (state.settings.syncRepo || ''),
     path: (path !== null && path) || state.settings.syncPath || 'sync.json',
-    password: passNode ? passNode.value : (state.settings.syncPass || ''),
-    includeImages: images !== null ? images : !!state.settings.syncImages,
+    password,
+    includeImages,
   };
+}
+
+/** 同步配置是否填完整（GitHub 与 OSS 的字段不同） */
+function syncReady(cfg) {
+  if (!cfg) return false;
+  if (cfg.backend === 'oss') {
+    return !!(cfg.endpoint && cfg.bucket && cfg.accessKey && cfg.secretKey);
+  }
+  return !!(cfg.token && cfg.repo);
 }
 
 /** 把同步配置写回设置，下次打开设置面板还在 */
 function rememberSyncConfig(cfg) {
-  state.settings.syncToken = cfg.token;
-  state.settings.syncRepo = cfg.repo;
-  state.settings.syncPath = cfg.path;
-  state.settings.syncPass = cfg.password;
+  state.settings.syncBackend = cfg.backend || 'github';
+  if (cfg.backend === 'oss') {
+    state.settings.ossEndpoint = cfg.endpoint || '';
+    state.settings.ossBucket = cfg.bucket || '';
+    state.settings.ossRegion = cfg.region || '';
+    state.settings.ossKey = cfg.accessKey || '';
+    state.settings.ossSecret = cfg.secretKey || '';
+  } else {
+    state.settings.syncToken = cfg.token || '';
+    state.settings.syncRepo = cfg.repo || '';
+    state.settings.syncPath = cfg.path || 'sync.json';
+  }
+  state.settings.syncPass = cfg.password || '';
   // 之前漏存「同步时包含图片」：勾上后点上传，重开面板又变回未勾选
   state.settings.syncImages = !!cfg.includeImages;
   saveSettings();
@@ -3008,18 +3079,18 @@ function rememberSyncConfig(cfg) {
 
 async function doSyncPush() {
   const cfg = syncConfig();
-  if (!cfg.token || !cfg.repo) {
-    toast('先填写 Token 和仓库名');
+  if (!syncReady(cfg)) {
+    toast('先把同步配置填完整（GitHub 填 Token+仓库；OSS 填 Endpoint+Bucket+AccessKey）');
     return;
   }
   rememberSyncConfig(cfg);
   try {
     toast('正在上传（打包数据）…', 8000);
     const sessions = cfg.includeImages ? state.sessions : stripSessionImages(state.sessions);
-    const result = await pushIncremental(Object.assign({ sessions }, cfg, {
-      // 每一步都更新提示：卡在哪一步、失败在哪一步，一眼能看出来
-      onStep: (msg) => toast('正在上传（' + msg.replace(/…$/, '') + '）…', 8000),
-    }));
+    const onStep = (msg) => toast('正在上传（' + msg.replace(/…$/, '') + '）…', 8000);
+    const result = cfg.backend === 'oss'
+      ? await pushOss({ config: cfg, password: cfg.password, includeImages: cfg.includeImages, sessions, onStep })
+      : await pushIncremental(Object.assign({ sessions }, cfg, { onStep }));
     if (result.skipped) {
       toast('没有变化，不需要上传', 3000);
       return;
@@ -3054,7 +3125,7 @@ let autoSyncFails = 0;
 function scheduleAutoSync() {
   if (!state.settings.autoSync) return;
   const cfg = syncConfig();
-  if (!cfg.token || !cfg.repo) return;
+  if (!syncReady(cfg)) return;
   clearTimeout(autoSyncTimer);
   autoSyncTimer = setTimeout(runAutoSync, 5000);
 }
@@ -3074,11 +3145,15 @@ async function runAutoSync() {
     return;
   }
   const cfg = syncConfig();
-  if (!cfg.token || !cfg.repo) return;
+  if (!syncReady(cfg)) return;
   autoSyncBusy = true;
   try {
     const sessions = cfg.includeImages ? state.sessions : stripSessionImages(state.sessions);
-    await pushIncremental({ token: cfg.token, repo: cfg.repo, password: cfg.password, sessions });
+    if (cfg.backend === 'oss') {
+      await pushOss({ config: cfg, password: cfg.password, includeImages: cfg.includeImages, sessions });
+    } else {
+      await pushIncremental({ token: cfg.token, repo: cfg.repo, password: cfg.password, sessions });
+    }
     autoSyncFails = 0;
   } catch (err) {
     // 静默失败：连续 3 次才提示一次，不打扰正常使用
@@ -3144,10 +3219,12 @@ async function autoPullTick() {
   // 正在生成时别动本地数据，等下一轮
   if (state.sessions.some((s) => isStreaming(s.id))) return;
   const cfg = syncConfig();
-  if (!cfg.token || !cfg.repo) return;
+  if (!syncReady(cfg)) return;
   autoPullBusy = true;
   try {
-    const remote = await fetchRemoteIndex({ token: cfg.token, repo: cfg.repo });
+    const remote = cfg.backend === 'oss'
+      ? await fetchOssIndex({ config: cfg })
+      : await fetchRemoteIndex({ token: cfg.token, repo: cfg.repo });
     if (!remote) return; // 还没用新结构上传过
     // 清单是 await 之前拿的，比对时重新取一次最新的本地列表
     const localMap = new Map(state.sessions.map((s) => [s.id, s]));
@@ -3161,7 +3238,9 @@ async function autoPullTick() {
     const tombSet = new Set(getLocalTombstoneIds(cfg.repo));
     let tombIds = [];
     try {
-      const tombstones = await fetchRemoteTombstones({ token: cfg.token, repo: cfg.repo });
+      const tombstones = cfg.backend === 'oss'
+        ? await fetchOssTombstones({ config: cfg })
+        : await fetchRemoteTombstones({ token: cfg.token, repo: cfg.repo });
       for (const id of Object.keys(tombstones || {})) tombSet.add(id);
     } catch { /* 墓碑读不到就下一轮再试（本地墓碑仍生效） */ }
     tombIds = [...tombSet].filter((id) => localMap.has(id));
@@ -3207,12 +3286,14 @@ async function autoPullTick() {
           cloudWins.has(s.id) ? Object.assign({}, s, { updatedAt: 0 }) : s
         ))
         : state.sessions;
-      const pulled = await pullIncremental({
-        token: cfg.token,
-        repo: cfg.repo,
-        password: cfg.password,
-        localSessions: localForPull,
-      });
+      const pulled = cfg.backend === 'oss'
+        ? await pullOss({ config: cfg, password: cfg.password, localSessions: localForPull })
+        : await pullIncremental({
+          token: cfg.token,
+          repo: cfg.repo,
+          password: cfg.password,
+          localSessions: localForPull,
+        });
       await applyPullResult(pulled.sessions, cloudWins);
       renderAll();
       if (pulled.downloaded) syncToast(`已自动下载 ${pulled.downloaded} 个会话`, 3000);
@@ -3258,16 +3339,17 @@ async function autoPullTick() {
 
 async function doSyncPull() {
   const cfg = syncConfig();
-  if (!cfg.token || !cfg.repo) {
-    toast('先填写 Token 和仓库名');
+  if (!syncReady(cfg)) {
+    toast('先把同步配置填完整（GitHub 填 Token+仓库；OSS 填 Endpoint+Bucket+AccessKey）');
     return;
   }
   rememberSyncConfig(cfg);
   try {
     toast('正在拉取（读取清单）…', 8000);
-    const result = await pullIncremental(Object.assign({ localSessions: state.sessions }, cfg, {
-      onStep: (msg) => toast('正在拉取（' + msg.replace(/…$/, '') + '）…', 8000),
-    }));
+    const onStep = (msg) => toast('正在拉取（' + msg.replace(/…$/, '') + '）…', 8000);
+    const result = cfg.backend === 'oss'
+      ? await pullOss({ config: cfg, password: cfg.password, localSessions: state.sessions, onStep })
+      : await pullIncremental(Object.assign({ localSessions: state.sessions }, cfg, { onStep }));
     // 同上：基于拉取期间最新的 state.sessions 合并，而不是无条件覆盖
     const applied = await applyPullResult(result.sessions, null);
     // 云端墓碑：只按它删除本地匹配的会话

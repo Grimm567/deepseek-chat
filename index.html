@@ -254,7 +254,15 @@
         <p class="hint">一轮回答结束时是否强制回到最新位置（即使中途你翻到了上面）。</p>
 
         <div class="group">
-          <div class="group-title">消息同步（GitHub 私有仓库）</div>
+          <div class="group-title">消息同步（GitHub 私有仓库 / 阿里云 OSS）</div>
+          <label class="field">
+            <span>同步后端</span>
+            <select id="setSyncBackend">
+              <option value="github">GitHub 私有仓库（需要梯子）</option>
+              <option value="oss">阿里云 OSS（国内直连，不需要梯子）</option>
+            </select>
+          </label>
+          <p class="hint">两种后端二选一：GitHub 填下面 Token/仓库；阿里云 OSS 填 OSS 字段。切换后端后本地墓碑/清单按后端分开记录。</p>
           <label class="field">
             <span>Token</span>
             <input id="setSyncToken" type="password" placeholder="ghp_… 或 github_pat_…" autocomplete="off">
@@ -270,6 +278,26 @@
           <label class="field">
             <span>加密密码（建议填写）</span>
             <input id="setSyncPass" type="password" placeholder="留空则不加密" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>OSS Endpoint</span>
+            <input id="setOssEndpoint" type="text" placeholder="oss-cn-shanghai.aliyuncs.com" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>OSS Bucket</span>
+            <input id="setOssBucket" type="text" placeholder="archive-7x9k" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>OSS Region</span>
+            <input id="setOssRegion" type="text" placeholder="oss-cn-shanghai" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>AccessKey ID</span>
+            <input id="setOssKey" type="text" placeholder="LTAI…" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>AccessKey Secret</span>
+            <input id="setOssSecret" type="password" placeholder="…" autocomplete="off">
           </label>
           <div class="group-row">
             <button class="ghost-btn" id="btnSyncPush">上传到仓库</button>
@@ -311,7 +339,7 @@
           <p class="hint">Safari 打开本页 → 分享 → 添加到主屏幕。安装后数据不会被系统定期清理，界面也没有地址栏。</p>
         </div>
 
-        <p class="hint app-version" id="appVersion">当前版本：0.28</p>
+        <p class="hint app-version" id="appVersion">当前版本：0.29</p>
       </div>
       <div class="modal-foot">
         <button class="primary-btn" id="btnSaveSettings">保存</button>
