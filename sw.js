@@ -1,7 +1,7 @@
 // 离线缓存：静态外壳 network-first，断网时回退缓存；API 请求完全不碰
 // v5：旧版本的 fetch 逻辑把每次版本探测（index.html?t=时间戳）都写进了缓存，
 // 升版本号让 activate 顺手删掉已被污染的 v4 缓存，把占用的配额还回去。
-const VERSION = 'ds-chat-v5';
+const VERSION = 'ds-chat-v6';
 const SHELL = [
   './',
   './index.html',
@@ -12,6 +12,7 @@ const SHELL = [
   './js/markdown.js',
   './js/backup.js',
   './js/sync.js',
+  './js/oss.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
