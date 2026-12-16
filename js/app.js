@@ -402,6 +402,8 @@ function openConversation(session) {
   closeSidebar();
   renderAll();
   restoreDraft(session);
+  // 切换会话本身要看到最新消息（renderAll 里的滚动受设置控制，这里补一次强制）
+  scrollToBottom(true);
   // 打开会话时顺手拉一次（带 2.5 秒节流）：别的设备可能刚更新过这个会话
   if (typeof autoPullSoon === 'function') autoPullSoon();
 }
@@ -742,7 +744,9 @@ function renderAll() {
   // 切换/新建会话后同步「正在修改」条：编辑态只属于原会话
   syncEditBar();
   updateSendButton();
-  scrollToBottom(true);
+  // 受「自动跟随最新消息」设置控制：以前这里写死 force，任何 renderAll（自动拉取、删除等）
+  // 都会强制滚到底，导致设置关掉也不生效
+  scrollToBottom();
 }
 
 function siteHost(url) {
@@ -2279,7 +2283,8 @@ async function runCompletion(session, assistantMsg) {
     // 生成期间可能已经切到别的会话：只更新数据与侧栏，别去动当前会话的 DOM
     if (state.currentId === session.id) {
       renderMessages();
-      if (state.settings.autoScrollEnd !== false) scrollToBottom(true);
+      // 关掉「自动跟随最新消息」时，结束时也不要强行回到底部
+      if (state.settings.autoScrollEnd !== false && state.settings.autoScroll !== false) scrollToBottom(true);
     }
     renderSidebar();
     updateSendButton();
@@ -2467,7 +2472,7 @@ async function continueReply(session, index) {
     }
     if (state.currentId === session.id) {
       renderMessages();
-      if (state.settings.autoScrollEnd !== false) scrollToBottom(true);
+      if (state.settings.autoScrollEnd !== false && state.settings.autoScroll !== false) scrollToBottom(true);
     }
     updateSendButton();
   }
