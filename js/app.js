@@ -3106,7 +3106,10 @@ async function doSyncPush() {
       : Math.max(1, Math.round(result.bytes / 1024)) + ' KB';
     toast(`已上传 ${result.changed} 个会话文件（${sizeText}）${cfg.includeImages ? '' : ' · 不含图片'}`, 6000);
   } catch (err) {
-    toast('上传失败：' + (err.message || err), 8000);
+    // 有的环境抛出的错误 message 为空（只剩 name），把 name / 原始值也带上，避免只显示“上传失败：”
+    const detail = err ? (err.message || err.name || String(err)) : '未知错误';
+    console.error('[sync] 上传失败', err);
+    toast('上传失败：' + detail, 10000);
   } finally {
     syncBusy = false;
   }
@@ -3390,7 +3393,9 @@ async function doSyncPull() {
     renderAll();
     toast(`拉取完成：新增 ${applied.added}，更新 ${applied.updated}，下载 ${result.downloaded} 个文件${tombRemoved ? `，按云端删除记录删了 ${tombRemoved} 个` : ''}${result.legacy ? '（旧版数据）' : ''}`, 6000);
   } catch (err) {
-    toast('拉取失败：' + (err.message || err), 8000);
+    const detail = err ? (err.message || err.name || String(err)) : '未知错误';
+    console.error('[sync] 拉取失败', err);
+    toast('拉取失败：' + detail, 10000);
   } finally {
     syncBusy = false;
   }
