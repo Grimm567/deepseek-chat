@@ -979,12 +979,20 @@ export async function pushOss({ config, password, sessions, force = false, inclu
     return { skipped: true, changed: 0, removed: 0, tombstones: 0, bytes: 0 };
   }
 
-  step(`上传文件（${changed.length + 1} 个）…`);
+  step(`上传文件（${changed.length} 个）…`);
   let bytes = 0;
-  for (const s of changed) {
-    const text = await packSession(s, password);
-    bytes += text.length;
-    await ossPutText(config, sessionPath(s.id), text);
+  let uploadedCount = 0;
+  // 每批 3 个并发上传；每完成一个就刷新提示，避免看起来“没有反应”
+  const OSS_BATCH = 3;
+  for (let i = 0; i < changed.length; i += OSS_BATCH) {
+    const batch = changed.slice(i, i + OSS_BATCH);
+    await Promise.all(batch.map(async (s) => {
+      const text = await packSession(s, password);
+      bytes += text.length;
+      await ossPutText(config, sessionPath(s.id), text);
+      uploadedCount += 1;
+      step(`上传 ${uploadedCount}/${changed.length}…`);
+    }));
   }
   const indexFiles = Object.assign({}, remoteKnown);
   for (const s of liveList) {

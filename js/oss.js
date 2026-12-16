@@ -95,6 +95,23 @@ async function s3Fetch(config, method, key, body) {
   };
   if (body != null) init.body = body;
 
+  // 加超时：网络一慢，fetch 会无限挂起（界面看起来“没有反应”）。
+  // 上传大文件时给更长的窗口，由调用方按 body 大小传入。
+  const waitMs = body ? Math.max(60000, Math.min(300000, body.length / 20)) : 30000;
+  if (typeof AbortController === 'function') {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), waitMs);
+    try {
+      return await fetch(url, Object.assign({ signal: ctrl.signal }, init));
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error(`请求超时（${Math.round(waitMs / 1000)} 秒）`);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   return fetch(url, init);
 }
 
