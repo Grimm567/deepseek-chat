@@ -1017,6 +1017,7 @@ export async function pushOss({ config, password, sessions, force = false, inclu
   await ossPutText(config, INDEX_PATH, indexText);
 
   if (newTombIds.length || prunedTomb) {
+    step(`上传墓碑（新增 ${newTombIds.length} 条，清理 ${prunedTomb} 条）…`);
     const mergedTomb = Object.assign({}, keptRemoteTomb, recentLocalTomb);
     await ossPutText(config, TOMBSTONE_PATH, JSON.stringify({ v: 1, updatedAt: Date.now(), ids: mergedTomb }));
   }

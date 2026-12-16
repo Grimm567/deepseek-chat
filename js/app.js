@@ -3092,6 +3092,7 @@ async function doSyncPush() {
   }
   rememberSyncConfig(cfg);
   syncBusy = true;
+  syncBarTransfer = true;
   syncBarUpdate();
   try {
     syncBarError = false;
@@ -3117,6 +3118,7 @@ async function doSyncPush() {
     toast('上传失败：' + detail, 10000);
   } finally {
     syncBusy = false;
+    syncBarTransfer = false;
     syncBarUpdate();
   }
 }
@@ -3142,12 +3144,14 @@ let syncBusy = false;
 
 // 顶部同步状态条：ok=已同步 syncing=同步中 error=失败 offline=离线 off=未配置
 let syncBarError = false;
+// 只有真正在传数据（上传/下载/墓碑）时才显示“同步中”；每 10 秒的静默检查不算
+let syncBarTransfer = false;
 function syncBarUpdate() {
   const bar = document.getElementById('syncBar');
   if (!bar) return;
   let state;
   if (!navigator.onLine) state = 'offline';
-  else if (syncBusy) state = 'syncing';
+  else if (syncBusy && syncBarTransfer) state = 'syncing';
   else {
     let ready = false;
     try { ready = syncReady(syncConfig()); } catch { ready = false; }
@@ -3189,10 +3193,17 @@ async function runAutoSync() {
   try {
     syncBarError = false;
     const sessions = cfg.includeImages ? state.sessions : stripSessionImages(state.sessions);
+    // 只有真正开始传文件/墓碑时再变黄；读清单、对比等静默检查阶段保持绿色
+    const onStep = (msg) => {
+      if (/上传|下载/.test(msg)) {
+        syncBarTransfer = true;
+        syncBarUpdate();
+      }
+    };
     if (cfg.backend === 'oss') {
-      await pushOss({ config: cfg, password: cfg.password, includeImages: cfg.includeImages, sessions });
+      await pushOss({ config: cfg, password: cfg.password, includeImages: cfg.includeImages, sessions, onStep });
     } else {
-      await pushIncremental({ token: cfg.token, repo: cfg.repo, password: cfg.password, sessions });
+      await pushIncremental({ token: cfg.token, repo: cfg.repo, password: cfg.password, sessions, onStep });
     }
     autoSyncFails = 0;
   } catch (err) {
@@ -3206,6 +3217,7 @@ async function runAutoSync() {
   } finally {
     autoSyncBusy = false;
     syncBusy = false;
+    syncBarTransfer = false;
     syncBarUpdate();
   }
 }
@@ -3325,6 +3337,8 @@ async function autoPullTick() {
     }
 
     if (toDownload.length || cloudWins.size) {
+      syncBarTransfer = true;
+      syncBarUpdate();
       // cloudWins 里的会话本地时间戳更新，pullIncremental 默认不会下载它们；
       // 这里把本地时间戳临时按 0 传进去，让合并结果一定取云端那一份。
       const localForPull = cloudWins.size
@@ -3347,6 +3361,8 @@ async function autoPullTick() {
     }
 
     if (tombIds.length) {
+      syncBarTransfer = true;
+      syncBarUpdate();
       // 只按云端墓碑删除本地匹配的会话（删除记录只增不减）
       const present = tombIds.filter((id) => state.sessions.some((s) => s.id === id));
       if (present.length) {
@@ -3382,6 +3398,7 @@ async function autoPullTick() {
   } finally {
     autoPullBusy = false;
     syncBusy = false;
+    syncBarTransfer = false;
     syncBarUpdate();
   }
 }
@@ -3398,6 +3415,7 @@ async function doSyncPull() {
   }
   rememberSyncConfig(cfg);
   syncBusy = true;
+  syncBarTransfer = true;
   syncBarUpdate();
   try {
     syncBarError = false;
@@ -3433,6 +3451,7 @@ async function doSyncPull() {
     toast('拉取失败：' + detail, 10000);
   } finally {
     syncBusy = false;
+    syncBarTransfer = false;
     syncBarUpdate();
   }
 }
