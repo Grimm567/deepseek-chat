@@ -402,6 +402,8 @@ function openConversation(session) {
   closeSidebar();
   renderAll();
   restoreDraft(session);
+  // 打开会话时顺手拉一次（带 2.5 秒节流）：别的设备可能刚更新过这个会话
+  if (typeof autoPullSoon === 'function') autoPullSoon();
 }
 
 /* ------------------------------ 侧栏 ------------------------------ */
@@ -2935,6 +2937,7 @@ async function saveSettingsFromForm() {
   saveSettings();
   applyTheme();
   syncBarUpdate();
+  autoPullSoon(0);
   applyComposerGap();
   applyMsgScale();
   applyBoldLimit();
@@ -3229,15 +3232,27 @@ let autoPullTimer = 0;
 let autoPullBusy = false;
 // 上次提示过的冲突集合：非阻塞提示也不能每 10 秒重复刷一次
 let lastConflictNotice = '';
+// 主动检查的节流时间：避免切窗口、保存设置等时机太频繁打请求
+let lastAutoPullAt = 0;
+
+/** 立即触发一次检查（节流 2.5 秒）；联网恢复/切回前台/保存设置后等时机调用 */
+function autoPullSoon(minGapMs = 2500) {
+  const now = Date.now();
+  if (now - lastAutoPullAt < minGapMs) return;
+  lastAutoPullAt = now;
+  autoPullTick();
+}
 
 function startAutoPull() {
   if (autoPullTimer) return;
-  setTimeout(autoPullTick, 4000);
+  setTimeout(autoPullTick, 1500);
   autoPullTimer = setInterval(autoPullTick, AUTO_PULL_INTERVAL);
   // 切回前台时立刻补一次检测：后台标签页的定时器会被浏览器节流/暂停
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') setTimeout(autoPullTick, 500);
+    if (document.visibilityState === 'visible') autoPullSoon(500);
   });
+  // 窗口重新获得焦点（电脑上切标签/切窗口）也补一次
+  window.addEventListener('focus', () => autoPullSoon());
 }
 
 /**
@@ -3275,6 +3290,7 @@ async function autoPullTick() {
   if (state.sessions.some((s) => isStreaming(s.id))) return;
   const cfg = syncConfig();
   if (!syncReady(cfg)) return;
+  lastAutoPullAt = Date.now();
   autoPullBusy = true;
   syncBusy = true;
   syncBarUpdate();
@@ -4637,7 +4653,10 @@ async function init() {
 
   bindUpdateCheck();
   startAutoPull();
-  window.addEventListener('online', syncBarUpdate);
+  window.addEventListener('online', () => {
+    syncBarUpdate();
+    autoPullSoon(0); // 联网恢复后立刻拉一次，不等下一个 10 秒
+  });
   window.addEventListener('offline', syncBarUpdate);
   syncBarUpdate();
 
