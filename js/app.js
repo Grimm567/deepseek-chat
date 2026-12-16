@@ -1,4 +1,4 @@
-import { renderMarkdown, renderBlocks, setBoldLimit, setCustomSyntax } from './markdown.js';
+﻿import { renderMarkdown, renderBlocks, setBoldLimit, setCustomSyntax } from './markdown.js';
 import { streamMessage, verifyKey, ApiError, DEFAULT_BASE_URL, DEFAULT_MODEL } from './api.js';
 import * as db from './db.js';
 import { exportArchive, importArchive } from './backup.js';
@@ -3091,9 +3091,9 @@ async function doSyncPush() {
   rememberSyncConfig(cfg);
   syncBusy = true;
   try {
-    toast('正在上传（打包数据）…', 8000);
+    toast('正在上传（打包数据）…', 30000);
     const sessions = cfg.includeImages ? state.sessions : stripSessionImages(state.sessions);
-    const onStep = (msg) => toast('正在上传（' + msg.replace(/…$/, '') + '）…', 8000);
+    const onStep = (msg) => toast('正在上传（' + msg.replace(/…$/, '') + '）… 传输中，别重复点', 30000);
     const result = cfg.backend === 'oss'
       ? await pushOss({ config: cfg, password: cfg.password, includeImages: cfg.includeImages, sessions, onStep })
       : await pushIncremental(Object.assign({ sessions }, cfg, { onStep }));
@@ -3367,8 +3367,8 @@ async function doSyncPull() {
   rememberSyncConfig(cfg);
   syncBusy = true;
   try {
-    toast('正在拉取（读取清单）…', 8000);
-    const onStep = (msg) => toast('正在拉取（' + msg.replace(/…$/, '') + '）…', 8000);
+    toast('正在拉取（读取清单）…', 30000);
+    const onStep = (msg) => toast('正在拉取（' + msg.replace(/…$/, '') + '）…', 30000);
     const result = cfg.backend === 'oss'
       ? await pullOss({ config: cfg, password: cfg.password, localSessions: state.sessions, onStep })
       : await pullIncremental(Object.assign({ localSessions: state.sessions }, cfg, { onStep }));

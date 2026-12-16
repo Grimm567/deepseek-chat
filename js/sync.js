@@ -532,36 +532,47 @@ function sessionPath(id) {
 }
 
 /** 会话 → 文件内容（JSON 信封；不压缩，见 gzipBytes 的说明） */
+// 同一密码只派生一次密钥：之前每个会话都跑 15 万次 PBKDF2，iOS 上每个文件要好几秒。
+// 同一个 salt/key + 每个文件独立随机 iv 是 AES-GCM 的标准用法，解密端按文件里的 salt 派生即可。
+let packKeyCache = null;
 async function packSession(session, password) {
   const bytes = textEncoder.encode(JSON.stringify(session));
   if (!password) {
     return JSON.stringify({ v: 1, encrypted: false, data: bytesToB64(bytes) });
   }
-  const salt = crypto.getRandomValues(new Uint8Array(16));
+  if (!packKeyCache || packKeyCache.password !== password) {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const key = await deriveKey(password, salt);
+    packKeyCache = { password, salt, key };
+  }
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveKey(password, salt);
-  const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes);
+  const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, packKeyCache.key, bytes);
   return JSON.stringify({
     v: 1,
     encrypted: true,
     alg: 'AES-GCM-PBKDF2',
-    salt: bytesToB64(salt),
+    salt: bytesToB64(packKeyCache.salt),
     iv: bytesToB64(iv),
     data: bytesToB64(cipher),
   });
 }
 
 /** 文件内容 → 会话对象（兼容明文/加密，gzip 与非 gzip） */
+let unpackKeyCache = null;
 async function unpackSession(text, password) {
   const payload = JSON.parse(text);
   let bytes;
   if (payload.encrypted) {
     if (!password) throw new SyncError('这份数据是加密的，需要填写加密密码');
-    const salt = b64ToBytes(payload.salt);
+    const saltB64 = payload.salt;
+    if (!unpackKeyCache || unpackKeyCache.password !== password || unpackKeyCache.salt !== saltB64) {
+      const salt = b64ToBytes(payload.salt);
+      const key = await deriveKey(password, salt);
+      unpackKeyCache = { password, salt: saltB64, key };
+    }
     const iv = b64ToBytes(payload.iv);
-    const key = await deriveKey(password, salt);
     try {
-      bytes = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, b64ToBytes(payload.data)));
+      bytes = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, unpackKeyCache.key, b64ToBytes(payload.data)));
     } catch {
       throw new SyncError('解密失败：密码不对或数据已损坏');
     }
