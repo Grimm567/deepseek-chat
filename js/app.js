@@ -3083,7 +3083,13 @@ async function doSyncPush() {
     toast('先把同步配置填完整（GitHub 填 Token+仓库；OSS 填 Endpoint+Bucket+AccessKey）');
     return;
   }
+  // 全局互斥：连点多次只跑一个，避免并发的 index/tombstones 互相覆盖
+  if (syncBusy) {
+    toast('正在同步中，请稍候…', 2000);
+    return;
+  }
   rememberSyncConfig(cfg);
+  syncBusy = true;
   try {
     toast('正在上传（打包数据）…', 8000);
     const sessions = cfg.includeImages ? state.sessions : stripSessionImages(state.sessions);
@@ -3101,6 +3107,8 @@ async function doSyncPush() {
     toast(`已上传 ${result.changed} 个会话文件（${sizeText}）${cfg.includeImages ? '' : ' · 不含图片'}`, 6000);
   } catch (err) {
     toast('上传失败：' + (err.message || err), 8000);
+  } finally {
+    syncBusy = false;
   }
 }
 
@@ -3120,6 +3128,8 @@ function stripSessionImages(sessions) {
 let autoSyncTimer = 0;
 let autoSyncBusy = false;
 let autoSyncFails = 0;
+// 全局同步互斥：手动上传/拉取、自动上传/自动下载同一时刻只允许一个
+let syncBusy = false;
 
 /** 任何修改之后调用：静默 5 秒后推一次增量（期间再改会重新计时） */
 function scheduleAutoSync() {
@@ -3139,14 +3149,15 @@ function syncToast(message, ms) {
 async function runAutoSync() {
   // 定时器已经触发，先清掉句柄（否则外面无法判断「本轮推送是否还在排队」）
   autoSyncTimer = 0;
-  if (autoSyncBusy) {
-    // 上一轮还在推：这一轮的改动不能漏，稍后补推一次
+  if (autoSyncBusy || syncBusy) {
+    // 上一轮还在推/在同步：这一轮的改动不能漏，稍后补推一次
     autoSyncTimer = setTimeout(runAutoSync, 2000);
     return;
   }
   const cfg = syncConfig();
   if (!syncReady(cfg)) return;
   autoSyncBusy = true;
+  syncBusy = true;
   try {
     const sessions = cfg.includeImages ? state.sessions : stripSessionImages(state.sessions);
     if (cfg.backend === 'oss') {
@@ -3164,6 +3175,7 @@ async function runAutoSync() {
     }
   } finally {
     autoSyncBusy = false;
+    syncBusy = false;
   }
 }
 
@@ -3214,13 +3226,14 @@ async function applyPullResult(pulled, forceIds) {
 }
 
 async function autoPullTick() {
-  if (autoPullBusy) return;
+  if (autoPullBusy || syncBusy) return;
   if (!state.settings.autoSync) return;
   // 正在生成时别动本地数据，等下一轮
   if (state.sessions.some((s) => isStreaming(s.id))) return;
   const cfg = syncConfig();
   if (!syncReady(cfg)) return;
   autoPullBusy = true;
+  syncBusy = true;
   try {
     const remote = cfg.backend === 'oss'
       ? await fetchOssIndex({ config: cfg })
@@ -3334,6 +3347,7 @@ async function autoPullTick() {
     /* 静默：网络不稳时下一轮自动重试 */
   } finally {
     autoPullBusy = false;
+    syncBusy = false;
   }
 }
 
@@ -3343,7 +3357,12 @@ async function doSyncPull() {
     toast('先把同步配置填完整（GitHub 填 Token+仓库；OSS 填 Endpoint+Bucket+AccessKey）');
     return;
   }
+  if (syncBusy) {
+    toast('正在同步中，请稍候…', 2000);
+    return;
+  }
   rememberSyncConfig(cfg);
+  syncBusy = true;
   try {
     toast('正在拉取（读取清单）…', 8000);
     const onStep = (msg) => toast('正在拉取（' + msg.replace(/…$/, '') + '）…', 8000);
@@ -3372,6 +3391,8 @@ async function doSyncPull() {
     toast(`拉取完成：新增 ${applied.added}，更新 ${applied.updated}，下载 ${result.downloaded} 个文件${tombRemoved ? `，按云端删除记录删了 ${tombRemoved} 个` : ''}${result.legacy ? '（旧版数据）' : ''}`, 6000);
   } catch (err) {
     toast('拉取失败：' + (err.message || err), 8000);
+  } finally {
+    syncBusy = false;
   }
 }
 
