@@ -43,12 +43,15 @@ function encodeKeyPath(key) {
 async function s3Fetch(config, method, key, body) {
   const endpoint = String(config.endpoint || '').replace(/^https?:\/\//, '').replace(/\/+$/, '');
   const { bucket, region, accessKey, secretKey } = config;
-  const url = `https://${endpoint}/${encodeURIComponent(bucket)}/${encodeKeyPath(key)}`;
+  // 阿里云 OSS 拒绝 path-style（会返回 SecondLevelDomainForbidden），
+  // 必须用 bucket 子域名（virtual-hosted style）：<bucket>.<endpoint>/<key>
+  const host = `${bucket}.${endpoint}`;
+  const url = `https://${host}/${encodeKeyPath(key)}`;
   const payloadHash = await sha256Hex(body == null ? '' : body);
 
   const { long, short } = amzDate();
   const headers = {
-    host: endpoint,
+    host,
     'x-amz-content-sha256': payloadHash,
     'x-amz-date': long,
   };
@@ -58,7 +61,7 @@ async function s3Fetch(config, method, key, body) {
 
   const canonicalRequest = [
     method,
-    `/${encodeURIComponent(bucket)}/${encodeKeyPath(key)}`,
+    `/${encodeKeyPath(key)}`,
     '',
     canonicalHeaders,
     signedHeaders,
