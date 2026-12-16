@@ -1,8 +1,9 @@
-﻿import { renderMarkdown, renderBlocks, setBoldLimit, setCustomSyntax } from './markdown.js';
+import { renderMarkdown, renderBlocks, setBoldLimit, setCustomSyntax } from './markdown.js';
 import { streamMessage, verifyKey, ApiError, DEFAULT_BASE_URL, DEFAULT_MODEL } from './api.js';
 import * as db from './db.js';
 import { exportArchive, importArchive } from './backup.js';
 import { pushIncremental, pullIncremental, mergeSessions, fetchRemoteIndex, getSyncedFiles, addLocalTombstone, fetchRemoteTombstones, getLocalTombstoneIds, pushOss, pullOss, fetchOssIndex, fetchOssTombstones } from './sync.js';
+import { putObject, getObject, deleteObject } from './oss.js';
 
 /* ------------------------------ 设置 ------------------------------ */
 
@@ -3401,6 +3402,51 @@ async function doSyncPull() {
   }
 }
 
+/* ------------------------------ 测速（当前后端） ------------------------------ */
+
+/** 用一个 1 MB 的临时对象测当前后端的上传/下载速度（测完删掉，不留垃圾） */
+async function doSpeedTest() {
+  const cfg = syncConfig();
+  if (!syncReady(cfg)) {
+    toast('先把同步配置填完整');
+    return;
+  }
+  if (syncBusy) {
+    toast('正在同步中，稍候再测…', 3000);
+    return;
+  }
+  if (cfg.backend !== 'oss') {
+    toast('测速目前只支持阿里云 OSS 后端（GitHub 上传会留下提交记录）', 5000);
+    return;
+  }
+  const sizeMB = 1;
+  const payload = 'x'.repeat(sizeMB * 1024 * 1024);
+  syncBusy = true;
+  try {
+    toast('正在测速（上传 1 MB）…', 30000);
+    const t0 = performance.now();
+    await putObject(cfg, 'sync/.speedtest', payload);
+    const upSec = (performance.now() - t0) / 1000;
+
+    toast('正在测速（下载 1 MB）…', 30000);
+    const t1 = performance.now();
+    const res = await getObject(cfg, 'sync/.speedtest');
+    await res.text();
+    const downSec = (performance.now() - t1) / 1000;
+
+    await deleteObject(cfg, 'sync/.speedtest');
+    const upSpeed = upSec > 0 ? sizeMB / upSec : 0;
+    const downSpeed = downSec > 0 ? sizeMB / downSec : 0;
+    toast(`测速：上传 ${upSpeed.toFixed(2)} MB/s（${upSec.toFixed(2)}s）· 下载 ${downSpeed.toFixed(2)} MB/s（${downSec.toFixed(2)}s）`, 12000);
+  } catch (err) {
+    const detail = err ? (err.message || err.name || String(err)) : '未知错误';
+    console.error('[speedtest] 失败', err);
+    toast('测速失败：' + detail, 10000);
+  } finally {
+    syncBusy = false;
+  }
+}
+
 /* ------------------------------ 清理带图的旧会话 ------------------------------ */
 
 // 超过这个时长没聊过，才进入清理候选
@@ -3714,6 +3760,7 @@ function bindEvents() {
   $('btnImport').addEventListener('click', () => dom.archiveInput.click());
   $('btnSyncPush').addEventListener('click', doSyncPush);
   $('btnSyncPull').addEventListener('click', doSyncPull);
+  if ($('btnSpeedTest')) $('btnSpeedTest').addEventListener('click', doSpeedTest);
   $('btnCleanupOld').addEventListener('click', openCleanup);
   $('btnCleanupClose').addEventListener('click', closeCleanup);
   $('btnCleanupDelete').addEventListener('click', doCleanupDelete);
