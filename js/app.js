@@ -2934,6 +2934,7 @@ async function saveSettingsFromForm() {
   });
   saveSettings();
   applyTheme();
+  syncBarUpdate();
   applyComposerGap();
   applyMsgScale();
   applyBoldLimit();
@@ -3091,7 +3092,9 @@ async function doSyncPush() {
   }
   rememberSyncConfig(cfg);
   syncBusy = true;
+  syncBarUpdate();
   try {
+    syncBarError = false;
     toast('正在上传（打包数据）…', 30000);
     const sessions = cfg.includeImages ? state.sessions : stripSessionImages(state.sessions);
     const onStep = (msg) => toast('正在上传（' + msg.replace(/…$/, '') + '）… 传输中，别重复点', 30000);
@@ -3110,9 +3113,11 @@ async function doSyncPush() {
     // 有的环境抛出的错误 message 为空（只剩 name），把 name / 原始值也带上，避免只显示“上传失败：”
     const detail = err ? (err.message || err.name || String(err)) : '未知错误';
     console.error('[sync] 上传失败', err);
+    syncBarError = true;
     toast('上传失败：' + detail, 10000);
   } finally {
     syncBusy = false;
+    syncBarUpdate();
   }
 }
 
@@ -3134,6 +3139,24 @@ let autoSyncBusy = false;
 let autoSyncFails = 0;
 // 全局同步互斥：手动上传/拉取、自动上传/自动下载同一时刻只允许一个
 let syncBusy = false;
+
+// 顶部同步状态条：ok=已同步 syncing=同步中 error=失败 offline=离线 off=未配置
+let syncBarError = false;
+function syncBarUpdate() {
+  const bar = document.getElementById('syncBar');
+  if (!bar) return;
+  let state;
+  if (!navigator.onLine) state = 'offline';
+  else if (syncBusy) state = 'syncing';
+  else {
+    let ready = false;
+    try { ready = syncReady(syncConfig()); } catch { ready = false; }
+    if (!ready) state = 'off';
+    else state = syncBarError ? 'error' : 'ok';
+  }
+  bar.dataset.state = state;
+  bar.title = { ok: '已同步', syncing: '正在同步…', error: '同步失败', offline: '离线', off: '未配置同步' }[state] || '';
+}
 
 /** 任何修改之后调用：静默 5 秒后推一次增量（期间再改会重新计时） */
 function scheduleAutoSync() {
@@ -3162,7 +3185,9 @@ async function runAutoSync() {
   if (!syncReady(cfg)) return;
   autoSyncBusy = true;
   syncBusy = true;
+  syncBarUpdate();
   try {
+    syncBarError = false;
     const sessions = cfg.includeImages ? state.sessions : stripSessionImages(state.sessions);
     if (cfg.backend === 'oss') {
       await pushOss({ config: cfg, password: cfg.password, includeImages: cfg.includeImages, sessions });
@@ -3171,6 +3196,7 @@ async function runAutoSync() {
     }
     autoSyncFails = 0;
   } catch (err) {
+    syncBarError = true;
     // 静默失败：连续 3 次才提示一次，不打扰正常使用
     autoSyncFails += 1;
     if (autoSyncFails >= 3) {
@@ -3180,6 +3206,7 @@ async function runAutoSync() {
   } finally {
     autoSyncBusy = false;
     syncBusy = false;
+    syncBarUpdate();
   }
 }
 
@@ -3238,7 +3265,9 @@ async function autoPullTick() {
   if (!syncReady(cfg)) return;
   autoPullBusy = true;
   syncBusy = true;
+  syncBarUpdate();
   try {
+    syncBarError = false;
     const remote = cfg.backend === 'oss'
       ? await fetchOssIndex({ config: cfg })
       : await fetchRemoteIndex({ token: cfg.token, repo: cfg.repo });
@@ -3348,10 +3377,12 @@ async function autoPullTick() {
       lastConflictNotice = '';
     }
   } catch {
+    syncBarError = true;
     /* 静默：网络不稳时下一轮自动重试 */
   } finally {
     autoPullBusy = false;
     syncBusy = false;
+    syncBarUpdate();
   }
 }
 
@@ -3367,7 +3398,9 @@ async function doSyncPull() {
   }
   rememberSyncConfig(cfg);
   syncBusy = true;
+  syncBarUpdate();
   try {
+    syncBarError = false;
     toast('正在拉取（读取清单）…', 30000);
     const onStep = (msg) => toast('正在拉取（' + msg.replace(/…$/, '') + '）…', 30000);
     const result = cfg.backend === 'oss'
@@ -3396,9 +3429,11 @@ async function doSyncPull() {
   } catch (err) {
     const detail = err ? (err.message || err.name || String(err)) : '未知错误';
     console.error('[sync] 拉取失败', err);
+    syncBarError = true;
     toast('拉取失败：' + detail, 10000);
   } finally {
     syncBusy = false;
+    syncBarUpdate();
   }
 }
 
@@ -4583,6 +4618,9 @@ async function init() {
 
   bindUpdateCheck();
   startAutoPull();
+  window.addEventListener('online', syncBarUpdate);
+  window.addEventListener('offline', syncBarUpdate);
+  syncBarUpdate();
 
   // 「回到底部」按钮按输入框的实际高度定位，输入框变高/键盘弹起时自动跟着走。
   // 高度没变就别写 --composer-h：变量在 :root 上，每次写都会让全文档重算样式，

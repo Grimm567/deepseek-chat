@@ -1948,3 +1948,21 @@ html.sel-mode .msg.select-mode .bubble-text {
 }
 
 html[data-theme='dark'] .sel-bar { box-shadow: 0 10px 30px rgba(0, 0, 0, .5); }
+
+/* 顶部同步状态条：10px 高、全宽、固定在最上方（绿=已同步 橙=同步中 红=失败 灰=离线 透明=未配置） */
+#syncBar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 10px;
+  z-index: 9999;
+  pointer-events: none;
+  background: transparent;
+  transition: background-color .25s ease;
+}
+#syncBar[data-state="ok"] { background: #22c55e; }
+#syncBar[data-state="syncing"] { background: #f59e0b; }
+#syncBar[data-state="error"] { background: #ef4444; }
+#syncBar[data-state="offline"] { background: #6b7280; }
+#syncBar[data-state="off"] { background: transparent; }
