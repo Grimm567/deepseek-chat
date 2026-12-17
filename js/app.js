@@ -1475,28 +1475,6 @@ function openMessageMenu(msg, index, session, point, msgEl) {
   const items = [
     { label: '复制', icon: 'copy', run: () => copyText(msg.content || '') },
   ];
-  // 手机端「选择文本」入口：进入框选模式，选中后用 bindSelectionBar 那组按钮
-  // 复制选中 / 复制全文 / 修改 / 删除。以前只有 startTextSelect 和工具条，
-  // 没有人调用它们，长按菜单里也就没有入口。
-  if (device.phone) {
-    items.push({
-      label: '选择文本',
-      icon: 'text',
-      run: () => {
-        const target = (msgEl && msgEl.isConnected) ? msgEl : renderedNode(msg);
-        if (!target) return;
-        let at = point;
-        if (!at) {
-          const rect = target.getBoundingClientRect();
-          at = {
-            x: rect.left + rect.width / 2,
-            y: rect.top + Math.min(Math.max(rect.height / 2, 20), 160),
-          };
-        }
-        startTextSelect(target, at);
-      },
-    });
-  }
   if (msg.role === 'user') {
     items.push({
       label: '编辑并重发',
@@ -4615,8 +4593,6 @@ async function init() {
   lockPageZoom();
   bindDeviceWatchers();
   bindEvents();
-  // 手机端「选择文本」工具条：以前从没被调用过，长按选中后那组按钮永远不出现
-  bindSelectionBar();
   bindSwipeDrawer();
   bindViewport();
   autoGrow();

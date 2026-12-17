@@ -1047,6 +1047,8 @@ export async function pullOss({ config, password, localSessions, onStep }) {
     const item = localMap.get(id);
     return !item || (item.updatedAt || 0) < (remoteFiles[id] || 0);
   });
+  // 诊断：每次拉取时把需要下载的会话及两端时间打出来，方便定位「明明同步过还反复下载」
+  if (need.length) console.log('[pullOss] 需要下载的会话：', need.map((id) => ({ id, local: (localMap.get(id) || {}).updatedAt || 0, remote: remoteFiles[id] || 0, title: (localMap.get(id) || {}).title || '' })));
 
   step(`下载变化会话（${need.length} 个）…`);
   const downloaded = [];
