@@ -1661,6 +1661,16 @@ function exitTextSelect() {
   refreshSelectBar();
 }
 
+/** 框选模式下点消息以外的地方退出（原来由底部工具条的入口顺带做，工具条移除后补上） */
+function bindTextSelectDismiss() {
+  document.addEventListener('pointerdown', (e) => {
+    if (!document.documentElement.classList.contains('sel-mode')) return;
+    const node = e.target;
+    if (node && node.closest && node.closest('.msg.select-mode')) return;
+    exitTextSelect();
+  }, true);
+}
+
 /** 删除一条消息（含它的所有分支后代），供气泡菜单与框选工具条共用 */
 async function deleteMessage(msg, session) {
   if (!msg || !session) return;
@@ -4615,8 +4625,9 @@ async function init() {
   lockPageZoom();
   bindDeviceWatchers();
   bindEvents();
-  // 手机端「选择文本」工具条：以前从没被调用过，长按选中后那组按钮永远不出现
-  bindSelectionBar();
+  // 底部「选择文本」工具条（.sel-bar）已按用户要求移除：不再创建那排按钮。
+  // 「选择文本」入口（长按菜单里）保留，进入框选模式后选区照常高亮，只是不再有底部条。
+  bindTextSelectDismiss();
   bindSwipeDrawer();
   bindViewport();
   autoGrow();
