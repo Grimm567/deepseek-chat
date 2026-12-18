@@ -2092,7 +2092,7 @@ function isRetryableGenerateError(err) {
   return /failed to generate a complete response|Please retry|未收到 message_stop|完成前中断/i.test(String(err.message || ''));
 }
 
-async function runCompletion(session, assistantMsg) {
+async function runCompletion(session, assistantMsg, opts = {}) {
   const controller = new AbortController();
   streams.set(session.id, { controller, msgId: assistantMsg.id });
   updateSendButton();
@@ -2171,8 +2171,8 @@ async function runCompletion(session, assistantMsg) {
       model: state.settings.model,
       history,
       systemPrompt: composeSystemPrompt(),
-      thinking: state.settings.think,
-      search: state.settings.search,
+      thinking: opts.thinking != null ? opts.thinking : state.settings.think,
+      search: opts.search != null ? opts.search : state.settings.search,
       temperature: state.settings.temperature,
       wantTitle: !session.title || session.title.length === 0,
       signal: controller.signal,
@@ -2285,6 +2285,13 @@ async function runCompletion(session, assistantMsg) {
       assistantMsg.reasoning = '';
       assistantMsg.blocks = [];
       assistantMsg.error = '';
+      // 深度思考 + 联网搜索同时开时，服务端经常在「长思考后调搜索」这一步中断；
+      // 重试时自动关掉深度思考（保留搜索），让搜索立刻发生
+      const degradeThinking = !!(state.settings.think && state.settings.search && opts.thinking !== false);
+      if (degradeThinking) {
+        assistantMsg.thinking = false;
+        toast('深度思考中途失败，已关闭思考自动重试…', 3000);
+      }
       setTimeout(() => {
         if (!state.sessions.includes(session)) return;
         if (assistantMsg.status === 'stopped') return;
@@ -2294,7 +2301,7 @@ async function runCompletion(session, assistantMsg) {
         assistantMsg.pending = true;
         assistantMsg.status = 'pending';
         if (state.currentId === session.id) renderMessages();
-        runCompletion(session, assistantMsg).catch(() => {});
+        runCompletion(session, assistantMsg, degradeThinking ? { thinking: false } : {}).catch(() => {});
       }, 80);
     } else {
       assistantMsg.pending = false;
