@@ -597,10 +597,14 @@ export async function pushIncremental({ token, repo, password, sessions, force =
   const manifest = loadManifest(repo);
   // prev：本机上次成功同步、确认在云端的会话（id -> updatedAt），用来判断「本地删除了什么」
   const prev = manifest.files || {};
+  // updatedAt 快照：打包文件与写 index 必须用同一个值，否则上传期间的并发修改会造成不一致
+  const snap = new Map();
   const current = {};
   for (const s of list) {
     if (!s || s.id == null) continue; // 数据损坏时不要把 null 也写成会话文件
-    current[s.id] = s.updatedAt || 0;
+    const at = s.updatedAt || 0;
+    snap.set(s.id, at);
+    current[s.id] = at;
   }
 
   // 1) 先读云端清单：增量同步必须以云端为基准。远端独有的 id 必须原样写回清单，
@@ -665,7 +669,8 @@ export async function pushIncremental({ token, repo, password, sessions, force =
   step(`打包变化会话（${changed.length} 个）…`);
   const files = [];
   for (const s of changed) {
-    files.push({ path: sessionPath(s.id), content: await packSession(s, password) });
+    // 文件内容用快照时间，保证和稍后写入 index 的时间一致
+    files.push({ path: sessionPath(s.id), content: await packSession(Object.assign({}, s, { updatedAt: snap.get(s.id) || 0 }), password) });
   }
   // 云端清单 = 云端旧清单 ∪ 本次会话（保留远端独有 id），再删掉本次确认要删的条目。
   // 上传过的条目写本地版本，没上传的条目保留云端记录的版本。
@@ -673,7 +678,7 @@ export async function pushIncremental({ token, repo, password, sessions, force =
   for (const s of liveList) {
     if (!s || s.id == null) continue;
     const id = s.id;
-    indexFiles[id] = changedIds.has(id) ? (s.updatedAt || 0) : (remoteKnown[id] || 0);
+    indexFiles[id] = changedIds.has(id) ? (snap.get(id) || 0) : (remoteKnown[id] || 0);
   }
   for (const id of removed) delete indexFiles[id];
   // 双保险：墓碑里的 id 绝不留在清单里（本机残留 / 远端旧清单都可能带着它）
@@ -848,7 +853,12 @@ export async function pullIncremental({ token, repo, password, localSessions, on
     const text = await getFileText(sessionPath(id));
     if (!text) continue;
     try {
-      downloaded.push(await unpackSession(text, password));
+      const s = await unpackSession(text, password);
+      // 兜底：旧版推送可能让 index 时间比文件内时间新（上传期间会话被并发更新）；
+      // 采用 index 的时间，否则会永远「需要下载 → 合并又不覆盖 → 再下载」。
+      const idxAt = remoteFiles[id] || 0;
+      if ((s.updatedAt || 0) < idxAt) s.updatedAt = idxAt;
+      downloaded.push(s);
     } catch (err) {
       if (err instanceof SyncError) throw err;
       throw new SyncError(`会话 ${id} 的数据损坏`);
@@ -944,8 +954,17 @@ export async function pushOss({ config, password, sessions, force = false, inclu
 
   const manifest = loadManifest(repo);
   const prev = manifest.files || {};
+  // 整个推送都用开始时的 updatedAt 快照：上传文件要等网络，期间会话可能被更新（生成中 persist），
+  // 若 index 在 await 之后再读 s.updatedAt，就会出现「文件 T2、index T3」不一致，拉取端永远追不上。
+  const snap = new Map();
   const current = {};
-  for (const s of list) { if (s && s.id != null) current[s.id] = s.updatedAt || 0; }
+  for (const s of list) {
+    if (s && s.id != null) {
+      const at = s.updatedAt || 0;
+      snap.set(s.id, at);
+      current[s.id] = at;
+    }
+  }
 
   step('读取云端清单…');
   const remoteFiles = await fetchOssIndex({ config });
@@ -998,7 +1017,8 @@ export async function pushOss({ config, password, sessions, force = false, inclu
   for (let i = 0; i < changed.length; i += OSS_BATCH) {
     const batch = changed.slice(i, i + OSS_BATCH);
     await Promise.all(batch.map(async (s) => {
-      const text = await packSession(s, password);
+      // 文件内容用快照时间，保证和稍后写入 index 的时间一致
+      const text = await packSession(Object.assign({}, s, { updatedAt: snap.get(s.id) || 0 }), password);
       bytes += text.length;
       await ossPutText(config, sessionPath(s.id), text);
       uploadedCount += 1;
@@ -1008,7 +1028,7 @@ export async function pushOss({ config, password, sessions, force = false, inclu
   const indexFiles = Object.assign({}, remoteKnown);
   for (const s of liveList) {
     const id = s.id;
-    indexFiles[id] = changedIds.has(id) ? (s.updatedAt || 0) : (remoteKnown[id] || 0);
+    indexFiles[id] = changedIds.has(id) ? (snap.get(id) || 0) : (remoteKnown[id] || 0);
   }
   for (const id of removed) delete indexFiles[id];
   for (const id of Object.keys(tombAll)) delete indexFiles[id];
@@ -1057,6 +1077,13 @@ export async function pullOss({ config, password, localSessions, onStep }) {
     if (!text) continue;
     try {
       const s = await unpackSession(text, password);
+      // 兜底：旧版推送可能把 index 时间写成「上传完成后」的值，比文件内时间新；
+      // 文件时间旧于 index 时采用 index 的时间，否则会永远「需要下载 → 合并又不覆盖 → 再下载」。
+      const idxAt = remoteFiles[id] || 0;
+      if ((s.updatedAt || 0) < idxAt) {
+        console.log('[pullOss] 文件时间旧于 index，采用 index 时间', id, s.updatedAt, '->', idxAt);
+        s.updatedAt = idxAt;
+      }
       downloaded.push(s);
       // 诊断：云端文件内的 updatedAt 是否与 index 记录一致
       console.log('[pullOss] 下载内容', id, 'fileUpdatedAt=', s.updatedAt, 'index=', remoteFiles[id]);
