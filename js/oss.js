@@ -87,6 +87,9 @@ async function s3Fetch(config, method, key, body) {
 
   const init = {
     method,
+    // 会话文件 URL 固定、OSS 响应没有 Cache-Control：浏览器会启发式缓存 GET，
+    // 导致「云端文件已更新但拿到旧缓存」→ 反复判定需要下载却合并不进去。
+    cache: 'no-store',
     headers: {
       Authorization: authorization,
       'x-amz-content-sha256': payloadHash,
