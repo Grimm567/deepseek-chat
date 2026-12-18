@@ -390,12 +390,73 @@ function clearDraft(session) {
   persist(session);
 }
 
+/* ------------------------------ 多标签页互斥（仅电脑端） ------------------------------ */
+
+// 电脑上多开标签页时：同一会话只允许一个标签页打开；同步只允许一个标签页在跑。
+// 仅桌面端启用（手机端 device.phone 为 true → 直接不启用）；
+// 浏览器没有 Web Locks（老 Safari）时也自动降级为不启用，不影响正常使用。
+let convLockRelease = null;
+let convLockId = null;
+
+function multiTabEnabled() {
+  return !device.phone;
+}
+
+/**
+ * 拿一个跨标签页锁（Web Locks）。
+ * 返回 Promise：函数 = 拿到锁（调用即释放）；null = 被别的标签页占用；'unsupported' = 未启用/不支持。
+ */
+function acquireTabLock(name) {
+  if (!multiTabEnabled()) return Promise.resolve('unsupported');
+  if (!(navigator.locks && typeof navigator.locks.request === 'function')) return Promise.resolve('unsupported');
+  return new Promise((resolve) => {
+    try {
+      navigator.locks.request(name, { ifAvailable: true }, (lock) => {
+        if (!lock) { resolve(null); return undefined; }
+        let release;
+        const held = new Promise((done) => { release = done; });
+        resolve(() => release());
+        return held;
+      }).catch(() => resolve('unsupported'));
+    } catch {
+      resolve('unsupported');
+    }
+  });
+}
+
+/** 释放当前会话的标签页占用 */
+function releaseConvLock() {
+  if (convLockRelease) {
+    try { convLockRelease(); } catch { /* ignore */ }
+  }
+  convLockRelease = null;
+  convLockId = null;
+}
+
 /** 统一的会话切换入口：先存当前草稿，再加载目标会话的草稿 */
-function openConversation(session) {
+async function openConversation(session) {
   const id = session ? session.id : null;
   if (id === state.currentId) {
     closeSidebar();
     return;
+  }
+  const before = state.currentId;
+  // 电脑端多标签页：同一个会话只能在一个标签页里打开
+  if (id && multiTabEnabled() && convLockId !== id) {
+    const rel = await acquireTabLock('ds-conv-' + id);
+    if (rel === null) {
+      toast('这个会话已在另一个标签页打开', 3000);
+      return;
+    }
+    if (typeof rel === 'function') {
+      // await 期间用户可能又点了别的会话：放弃这次，把刚拿到的锁还回去
+      if (state.currentId !== before) { rel(); return; }
+      releaseConvLock();
+      convLockRelease = rel;
+      convLockId = id;
+    }
+  } else if (!id) {
+    releaseConvLock();
   }
   saveDraftNow();
   state.currentId = id;
@@ -723,6 +784,8 @@ function migrateSessions(list) {
 }
 
 function renderAll() {
+  // 多标签页：当前会话已不是被占用的那个（删除/清空/切到新对话）→ 释放占用
+  if (convLockId && convLockId !== state.currentId) releaseConvLock();
   const session = currentSession();
   const hasMessages = !!(session && session.messages.length);
 
@@ -3157,6 +3220,12 @@ async function doSyncPush() {
     toast('正在同步中，请稍候…', 2000);
     return;
   }
+  // 电脑端多标签页：同一时刻只允许一个标签页在同步
+  const tabLock = await acquireTabLock('ds-sync');
+  if (tabLock === null) {
+    toast('另一个标签页正在同步，请稍候…', 2500);
+    return;
+  }
   rememberSyncConfig(cfg);
   syncBusy = true;
   syncBarTransfer = true;
@@ -3187,6 +3256,7 @@ async function doSyncPush() {
     syncBusy = false;
     syncBarTransfer = false;
     syncBarUpdate();
+    if (typeof tabLock === 'function') tabLock();
   }
 }
 
@@ -3254,6 +3324,12 @@ async function runAutoSync() {
   }
   const cfg = syncConfig();
   if (!syncReady(cfg)) return;
+  // 电脑端多标签页：同一时刻只允许一个标签页在同步
+  const tabLock = await acquireTabLock('ds-sync');
+  if (tabLock === null) {
+    autoSyncTimer = setTimeout(runAutoSync, 3000);
+    return;
+  }
   autoSyncBusy = true;
   syncBusy = true;
   syncBarUpdate();
@@ -3286,6 +3362,7 @@ async function runAutoSync() {
     syncBusy = false;
     syncBarTransfer = false;
     syncBarUpdate();
+    if (typeof tabLock === 'function') tabLock();
   }
 }
 
@@ -3354,6 +3431,9 @@ async function autoPullTick() {
   if (state.sessions.some((s) => isStreaming(s.id))) return;
   const cfg = syncConfig();
   if (!syncReady(cfg)) return;
+  // 电脑端多标签页：同一时刻只允许一个标签页在同步
+  const tabLock = await acquireTabLock('ds-sync');
+  if (tabLock === null) return; // 另一个标签页在同步，等下一轮
   lastAutoPullAt = Date.now();
   autoPullBusy = true;
   syncBusy = true;
@@ -3480,6 +3560,7 @@ async function autoPullTick() {
     syncBusy = false;
     syncBarTransfer = false;
     syncBarUpdate();
+    if (typeof tabLock === 'function') tabLock();
   }
 }
 
@@ -3491,6 +3572,12 @@ async function doSyncPull() {
   }
   if (syncBusy) {
     toast('正在同步中，请稍候…', 2000);
+    return;
+  }
+  // 电脑端多标签页：同一时刻只允许一个标签页在同步
+  const tabLock = await acquireTabLock('ds-sync');
+  if (tabLock === null) {
+    toast('另一个标签页正在同步，请稍候…', 2500);
     return;
   }
   rememberSyncConfig(cfg);
@@ -3533,6 +3620,7 @@ async function doSyncPull() {
     syncBusy = false;
     syncBarTransfer = false;
     syncBarUpdate();
+    if (typeof tabLock === 'function') tabLock();
   }
 }
 
@@ -3551,6 +3639,12 @@ async function doSpeedTest() {
   }
   if (cfg.backend !== 'oss') {
     toast('测速目前只支持阿里云 OSS 后端（GitHub 上传会留下提交记录）', 5000);
+    return;
+  }
+  // 电脑端多标签页：同一时刻只允许一个标签页在同步/测速
+  const tabLock = await acquireTabLock('ds-sync');
+  if (tabLock === null) {
+    toast('另一个标签页正在同步，稍候再测…', 3000);
     return;
   }
   const sizeMB = 1;
@@ -3578,6 +3672,7 @@ async function doSpeedTest() {
     toast('测速失败：' + detail, 10000);
   } finally {
     syncBusy = false;
+    if (typeof tabLock === 'function') tabLock();
   }
 }
 
