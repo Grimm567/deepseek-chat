@@ -2086,6 +2086,12 @@ async function send() {
   await runCompletion(session, assistantMsg);
 }
 
+/** 服务端生成中断类错误（如 "The model failed to generate a complete response. Please retry."）→ 可自动重试一次 */
+function isRetryableGenerateError(err) {
+  if (!(err instanceof ApiError) || err.kind !== 'stream') return false;
+  return /failed to generate a complete response|Please retry|未收到 message_stop|完成前中断/i.test(String(err.message || ''));
+}
+
 async function runCompletion(session, assistantMsg) {
   const controller = new AbortController();
   streams.set(session.id, { controller, msgId: assistantMsg.id });
@@ -2272,6 +2278,24 @@ async function runCompletion(session, assistantMsg) {
       if (!assistantMsg.content && !assistantMsg.reasoning) {
         assistantMsg.error = '已停止';
       }
+    } else if (isRetryableGenerateError(err) && !assistantMsg.autoRetried) {
+      // 服务端中途失败（模型没生成完整回答）：自动重试一次，清掉半截内容重新请求
+      assistantMsg.autoRetried = true;
+      assistantMsg.content = '';
+      assistantMsg.reasoning = '';
+      assistantMsg.blocks = [];
+      assistantMsg.error = '';
+      setTimeout(() => {
+        if (!state.sessions.includes(session)) return;
+        if (assistantMsg.status === 'stopped') return;
+        // 等本函数的 finally 清理完 streams / 渲染后再重试
+        delete assistantMsg.elapsedSecs;
+        assistantMsg.startedAt = Date.now();
+        assistantMsg.pending = true;
+        assistantMsg.status = 'pending';
+        if (state.currentId === session.id) renderMessages();
+        runCompletion(session, assistantMsg).catch(() => {});
+      }, 80);
     } else {
       assistantMsg.pending = false;
       assistantMsg.status = 'error';
@@ -2468,6 +2492,24 @@ async function continueReply(session, index) {
   } catch (err) {
     if (err && err.name === 'AbortError') {
       msg.status = 'stopped';
+    } else if (isRetryableGenerateError(err) && !msg.autoRetried) {
+      // 续写中途被服务端打断：恢复续写前的状态，稍后自动重试一次
+      msg.autoRetried = true;
+      newBlocks.length = 0;
+      msg.blocks = baseBlocks.slice();
+      msg.content = baseContent;
+      msg.reasoning = baseReasoning;
+      msg.error = '';
+      setTimeout(() => {
+        if (!state.sessions.includes(session)) return;
+        if (msg.status === 'stopped') return;
+        const at = session.messages.indexOf(msg);
+        if (at < 0) return;
+        msg.pending = true;
+        msg.status = 'pending';
+        if (state.currentId === session.id) renderMessages();
+        continueReply(session, at).catch(() => {});
+      }, 80);
     } else {
       msg.error = err instanceof ApiError ? err.message : String((err && err.message) || err);
     }
