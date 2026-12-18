@@ -1055,10 +1055,19 @@ export async function pullOss({ config, password, localSessions, onStep }) {
   for (const id of need) {
     const text = await ossGetText(config, sessionPath(id));
     if (!text) continue;
-    try { downloaded.push(await unpackSession(text, password)); }
-    catch (err) { if (err instanceof SyncError) throw err; throw new SyncError(`会话 ${id} 的数据损坏`); }
+    try {
+      const s = await unpackSession(text, password);
+      downloaded.push(s);
+      // 诊断：云端文件内的 updatedAt 是否与 index 记录一致
+      console.log('[pullOss] 下载内容', id, 'fileUpdatedAt=', s.updatedAt, 'index=', remoteFiles[id]);
+    } catch (err) { if (err instanceof SyncError) throw err; throw new SyncError(`会话 ${id} 的数据损坏`); }
   }
   const merged = mergeSessions(local, downloaded);
+  // 诊断：merge 后该会话的时间有没有被更新
+  console.log('[pullOss] merge 后', need.map((id) => {
+    const after = merged.sessions.find((x) => x.id === id);
+    return { id, before: (localMap.get(id) || {}).updatedAt || 0, after: (after || {}).updatedAt || 0, index: remoteFiles[id] || 0 };
+  }));
   saveManifest(repo, remoteFiles);
   return {
     sessions: merged.sessions,
