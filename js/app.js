@@ -1175,6 +1175,16 @@ function hoverActions(msg, index, session, text) {
     });
     bar.appendChild(edit);
   } else {
+    // 修改助手回复：原地替换内容，不重新生成
+    const editReply = el('button', 'hact');
+    editReply.type = 'button';
+    editReply.title = '修改回复';
+    editReply.innerHTML = ICON_EDIT;
+    editReply.addEventListener('click', (e) => {
+      e.stopPropagation();
+      startEdit(msg, index, session);
+    });
+    bar.appendChild(editReply);
     const regen = el('button', 'hact');
     regen.type = 'button';
     regen.title = '重新生成';
@@ -1232,6 +1242,11 @@ function messageEditorNode(msg, index, session) {
 
   const box = el('div', 'msg-editor');
 
+  // 修改助手回复：明确提示（外观与修改用户消息一致）
+  if (msg.role === 'assistant') {
+    box.appendChild(el('div', 'msg-editor-hint', '正在修改助手回复（保存后直接替换原文，不会重新生成）'));
+  }
+
   if (state.editingImages.length) {
     const images = el('div', 'msg-editor-images');
     state.editingImages.forEach((img, i) => {
@@ -1275,7 +1290,7 @@ function messageEditorNode(msg, index, session) {
   const ta = el('textarea', 'msg-editor-text');
   ta.value = state.editingText;
   ta.rows = 2;
-  ta.placeholder = '修改内容…';
+  ta.placeholder = msg.role === 'assistant' ? '修改助手回复…' : '修改内容…';
   ta.addEventListener('input', () => {
     state.editingText = ta.value;
     autoGrowEditor(ta);
@@ -1296,7 +1311,8 @@ function messageEditorNode(msg, index, session) {
   cancel.addEventListener('click', cancelEdit);
   const sendBtn = el('button', 'primary-btn', '发送');
   sendBtn.addEventListener('click', () => submitEdit(session, index));
-  bar.appendChild(attach);
+  // 助手回复不需要往编辑框里加图片（只改正文）
+  if (msg.role === 'user') bar.appendChild(attach);
   bar.appendChild(cancel);
   bar.appendChild(sendBtn);
   box.appendChild(bar);
@@ -1343,24 +1359,26 @@ function submitEdit(session, index) {
     return;
   }
 
+  // 助手回复：直接原地替换原文（不新建分支、不重新生成），后续历史继续引用同一条消息
   if (!text) return;
-  const next = {
-    id: db.newId(),
-    role: 'assistant',
-    parentId: msg.parentId,
-    content: text,
-    reasoning: '',
-    blocks: [],
-    citations: [],
-    thinking: !!msg.thinking,
-    search: !!msg.search,
-    pending: false,
-    status: 'done',
-    ts: Date.now(),
-  };
-  session.messages.push(next);
-  if (!session.choice) session.choice = {};
-  session.choice[parentKeyOf(msg)] = next.id;
+  msg.content = text;
+  if (Array.isArray(msg.blocks) && msg.blocks.length) {
+    // 保留思考/搜索等块，只把正文 text 块替换成编辑后的内容（合并成一个）
+    const newText = { type: 'text', text, citations: [] };
+    const blocks = msg.blocks;
+    const firstTextAt = blocks.findIndex((b) => b && b.type === 'text');
+    const kept = blocks.filter((b) => b && b.type !== 'text');
+    if (firstTextAt >= 0) {
+      const before = blocks.slice(0, firstTextAt).filter((b) => b && b.type !== 'text').length;
+      kept.splice(before, 0, newText);
+    } else {
+      kept.push(newText);
+    }
+    msg.blocks = kept;
+  }
+  msg.pending = false;
+  msg.status = 'done';
+  msg.error = '';
   touchSession(session);
   persist(session);
   clearEdit();
@@ -1571,6 +1589,12 @@ function openMessageMenu(msg, index, session, point, msgEl) {
       label: '重新生成',
       icon: 'refresh',
       run: () => regenerate(session, index),
+    });
+    // 修改助手回复：原地替换内容，不重新生成
+    items.push({
+      label: '修改回复',
+      icon: 'pencil',
+      run: () => startEdit(msg, index, session),
     });
   }
   items.push({

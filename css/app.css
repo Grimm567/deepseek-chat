@@ -1980,3 +1980,11 @@ html[data-theme='dark'] .sel-bar { box-shadow: 0 10px 30px rgba(0, 0, 0, .5); }
 #syncBar[data-state="error"] { background: #ef4444; }
 #syncBar[data-state="offline"] { background: #6b7280; }
 #syncBar[data-state="off"] { background: transparent; }
+
+/* 正在修改助手回复的提示行 */
+.msg-editor-hint {
+  font-size: 12px;
+  line-height: 1.4;
+  margin-bottom: 6px;
+  color: var(--text-3);
+}
