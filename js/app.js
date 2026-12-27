@@ -1996,8 +1996,10 @@ function autoGrow() {
     growQueued = false;
     const ta = dom.input;
     if (!ta) return;
+    // 先临时归零再量：否则 scrollHeight 至少等于当前高度，文字变少后永远缩不回去
+    // （同步设置+读取在同一帧内完成，不会闪）
+    ta.style.height = 'auto';
     const needed = Math.min(ta.scrollHeight, 140);
-    if (needed === lastInputHeight) return;
     lastInputHeight = needed;
     ta.style.height = needed + 'px';
   });
